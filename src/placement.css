@@ -1,2 +1,24 @@
 .level-score-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.onboarding-backdrop{position:fixed;z-index:100;inset:0;display:grid;place-items:center;padding:18px;overflow:auto;background:#070615eF;backdrop-filter:blur(12px)}
+.onboarding-card{width:min(580px,100%);max-height:calc(100vh - 36px);overflow:auto;padding:26px;border:1px solid #a78aff3d;border-radius:20px;background:radial-gradient(ellipse at 80% 0,#7148da27,transparent 42%),#12112b;box-shadow:0 28px 100px #000b}
+.onboarding-brand{margin-bottom:23px}
+.onboarding-card>.eyebrow{margin:0 0 8px;color:#b69cff}
+.onboarding-card>h1{margin:0;font:750 26px var(--font-display);letter-spacing:-.04em}
+.onboarding-card>p{margin:8px 0 21px;color:#a09bb8;font-size:12px;line-height:1.6}
+.onboarding-card>h2{margin:19px 0 9px;font:700 13px var(--font-display)}
+.onboarding-languages{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.onboarding-language{display:flex;align-items:center;justify-content:center;gap:7px;min-height:45px;padding:7px;border:1px solid var(--line);border-radius:10px;background:#ffffff05;color:#c6c0da;font-size:11px;cursor:pointer}
+.onboarding-language>span{font-size:20px}
+.onboarding-language.selected,.onboarding-level.selected{border-color:#a17aff9c;background:#8359d622;color:#fff;box-shadow:0 0 0 1px #a17aff25}
+.onboarding-levels{display:grid;gap:8px}
+.onboarding-level{display:flex;align-items:center;gap:11px;width:100%;padding:10px;border:1px solid var(--line);border-radius:11px;background:#ffffff04;text-align:left;cursor:pointer}
+.onboarding-level .level-badge{flex:none;width:40px;height:40px}
+.onboarding-level>span:nth-child(2){display:grid;gap:4px;flex:1}
+.onboarding-level strong{font-size:11px}
+.onboarding-level small{color:#9994b1;font-size:9px;line-height:1.4}
+.onboarding-radio{width:15px;height:15px;border:1px solid #77718f;border-radius:50%}
+.onboarding-level.selected .onboarding-radio{border:4px solid #bb9dff;background:#20183b}
+.onboarding-submit{width:100%;min-height:43px;margin-top:15px}
+.onboarding-footnote{display:block;margin-top:9px;color:#87829d;font-size:9px;line-height:1.5;text-align:center}
 @media(max-width:760px){.level-score-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:500px){.onboarding-card{padding:19px}.onboarding-card>h1{font-size:22px}.onboarding-languages{grid-template-columns:repeat(2,1fr)}.onboarding-language{justify-content:flex-start;padding-left:14px}}

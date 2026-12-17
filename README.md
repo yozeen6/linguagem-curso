@@ -13,8 +13,9 @@ The local `.env.local` connects to the LINGUA Supabase project. To connect anoth
 
 ## Current scope
 
-- Responsive dashboard, language switcher, CEFR course overview, interactive A1 practice, a randomized 24-question placement screening spanning A1–C2, results, profile, and revision views.
+- First-visit onboarding to choose a language and starting track (beginner A1, intermediate B1, or advanced C1); practice progresses through six five-question stages from the selected point, with new questions and shuffled answer positions.
+- Responsive dashboard, language switcher, CEFR course overview, a randomized 24-question placement screening spanning A1–C2, results, profile, and revision views.
 - Supabase email/password sign-up and sign-in.
-- Placement results and completion of the starter lesson are saved to Supabase for signed-in users. Guest progress remains in this browser; XP and study-day history are local in this first version.
-- One published A1 starter lesson and 20 sample exercises are seeded in Supabase. The question prompts are loaded from the database; the full curriculum, listening/speaking assessment, teacher AI, community, rankings, and admin panel are future work.
+- Placement results and completion of the seeded A1 stage can be saved to Supabase for signed-in users. Other stage progress, XP, and study-day history remain in this browser in this first version.
+- The practice bank is separate from the placement bank; A1 uses the starter lesson content, and A2–C2 have dedicated language-specific practice items. Listening/speaking practice, writing assessment, teacher AI, community, rankings, and admin panel are future work.
 - The placement screening draws four of five author-created multiple-choice items per CEFR band, in ascending difficulty. It estimates a suggested starting level from vocabulary, grammar, and reading only; it does not assess listening, writing, or speaking and is not an official certificate. The item bank and threshold have not been psychometrically validated.
