@@ -2,11 +2,11 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEven
 import {
   BarChart3, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight,
   CircleHelp, Flame, Globe2, GraduationCap, Headphones, Home, Languages,
-  LogIn, LogOut, Menu, MessageCircle, RotateCcw, Settings, ShieldCheck,
+  LogIn, LogOut, Menu, MessageCircle, RotateCcw, ShieldCheck,
   Sparkles, Target, Trophy, X, Zap,
 } from 'lucide-react'
 import { demoLessonIds, languages, levels, type Question } from './content'
-import { createPlacementSession, type CefrLevel, type PlacementQuestion } from './placementContent'
+import type { CefrLevel, PlacementQuestion } from './placementContent'
 import { supabase } from './lib/supabase'
 import './placement.css'
 import { completedStageIds, createPracticeSession, learningStageId, learningStages, nextLearningStage, trackStartLevel, type LearningTrack } from './learningContent'
@@ -17,38 +17,47 @@ type SavedStats = { xp: number; completed: number; completedLessonIds: string[];
 const emptyStats: SavedStats = { xp: 0, completed: 0, completedLessonIds: [], learningTrack: 'beginner', goal: 15, lastStudyDate: null, history: [], daysStudied: 0, studyMinutesToday: 0, languageProgress: {} }
 
 function getLanguageProgress(completedLessonIds: string[], learningTrack: LearningTrack) {
-  const startLevel = trackStartLevel[learningTrack]
-  const stages = ['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].slice(['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].indexOf(startLevel))
+  const startIndex = learningStages.findIndex((stage) => stage.level === trackStartLevel[learningTrack] && stage.phase === 1)
+  const stages = learningStages.slice(startIndex)
   return Object.fromEntries(Object.keys(demoLessonIds).map((code) => {
-    const done = stages.filter((level) => completedLessonIds.includes(learningStageId(code, level as CefrLevel))).length
+    const done = stages.filter((stage) => completedLessonIds.includes(learningStageId(code, stage.level, stage.phase))).length
     return [code, Math.round(done / stages.length * 100)]
   }))
 }
+const activeSessionKey = () => `lingua-active-session:${localStorage.getItem('lingua-account-id') || 'guest'}`
+const localDateKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 
 function readStats(): SavedStats {
   try {
-    const saved = JSON.parse(localStorage.getItem('lingua-stats') || '{}') as Partial<SavedStats>
+    const accountId = localStorage.getItem('lingua-account-id') || 'guest'
+    const saved = JSON.parse(localStorage.getItem(`lingua-stats:${accountId}`) || (accountId === 'guest' ? localStorage.getItem('lingua-stats') : null) || '{}') as Partial<SavedStats>
     const history = Array.isArray(saved.history) ? saved.history.filter((item): item is StudyDay => !!item && typeof item === 'object' && 'date' in item && 'minutes' in item) : []
-    // Migrate legacy per-attempt progress into one completion per known lesson.
-    const legacyLessonIds = Object.entries(demoLessonIds)
-      .filter(([code]) => Number(saved.languageProgress?.[code]) > 0)
-      .map(([, lessonId]) => lessonId)
+    // Preserve explicit old stage completions; percentages alone cannot identify a completed stage.
     const learningTrack = ['beginner', 'intermediate', 'advanced'].includes(String(saved.learningTrack)) ? saved.learningTrack as LearningTrack : 'beginner'
     const validStageIds = Object.keys(demoLessonIds).flatMap((code) => completedStageIds(code))
+    const legacyIds = Object.keys(demoLessonIds).flatMap((code) => ['A1','A2','B1','B2','C1','C2'].map((level) => level === 'A1' ? demoLessonIds[code] : `practice:${code}:${level}`))
+    const migratedIds = legacyIds.flatMap((oldId, index) => {
+      const code = Object.keys(demoLessonIds)[Math.floor(index / 6)]
+      const level = (['A1','A2','B1','B2','C1','C2'] as const)[index % 6]
+      if (!Array.isArray(saved.completedLessonIds) || !saved.completedLessonIds.includes(oldId)) return []
+      if (level === 'A1' && learningTrack !== 'beginner') return []
+      return [learningStageId(code, level, 1)]
+    })
     const completedLessonIds = [...new Set([
-      ...(Array.isArray(saved.completedLessonIds) ? saved.completedLessonIds.filter((id): id is string => typeof id === 'string' && validStageIds.includes(id)) : []),
-      ...legacyLessonIds,
+      ...(Array.isArray(saved.completedLessonIds) ? saved.completedLessonIds.filter((id): id is string => typeof id === 'string' && validStageIds.includes(id) && (learningTrack === 'beginner' || !Object.values(demoLessonIds).includes(id))) : []),
+      ...migratedIds,
     ])]
-    return { ...emptyStats, ...saved, learningTrack, completedLessonIds, completed: completedLessonIds.length, history, languageProgress: getLanguageProgress(completedLessonIds, learningTrack), studyMinutesToday: saved.lastStudyDate === new Date().toISOString().slice(0, 10) ? saved.studyMinutesToday || 0 : 0 }
+    return { ...emptyStats, ...saved, learningTrack, completedLessonIds, completed: completedLessonIds.length, history, languageProgress: getLanguageProgress(completedLessonIds, learningTrack), studyMinutesToday: saved.lastStudyDate === localDateKey() ? saved.studyMinutesToday || 0 : 0 }
   }
   catch { return emptyStats }
 }
 
 export default function App() {
+  const resumedSession = (() => { try { return JSON.parse(localStorage.getItem(activeSessionKey()) || 'null') as { languageCode: string; level: CefrLevel; phase: 1 | 2; stageId: string; step: number; quiz: Question[]; index: number; selected: string; correct: number; answered?: boolean } | null } catch { return null } })()
   const [hasOnboarded, setHasOnboarded] = useState(() => localStorage.getItem('lingua-onboarding-complete') === 'true')
-  const [page, setPage] = useState<Page>(() => localStorage.getItem('lingua-onboarding-complete') === 'true' ? 'home' : 'onboarding')
+  const [page, setPage] = useState<Page>(() => resumedSession?.quiz?.length ? 'lesson' : localStorage.getItem('lingua-onboarding-complete') === 'true' ? 'home' : 'onboarding')
   const [mobileNav, setMobileNav] = useState(false)
-  const [language, setLanguage] = useState(() => languages.find((item) => item.code === localStorage.getItem('lingua-language')) || languages[0])
+  const [language, setLanguage] = useState(() => languages.find((item) => item.code === resumedSession?.languageCode) || languages.find((item) => item.code === localStorage.getItem('lingua-language')) || languages[0])
   const [stats, setStats] = useState(readStats)
   const [authUser, setAuthUser] = useState<{ id: string; email?: string } | null>(null)
   const [authOpen, setAuthOpen] = useState(false)
@@ -56,15 +65,23 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false)
   const [authMessage, setAuthMessage] = useState('')
   const [dbLanguages, setDbLanguages] = useState(false)
-  const [lessonQuiz, setLessonQuiz] = useState<Question[]>([])
-  const [currentLessonId, setCurrentLessonId] = useState('')
-  const [currentLessonLevel, setCurrentLessonLevel] = useState<CefrLevel>('A1')
-  const [currentLessonStep, setCurrentLessonStep] = useState(1)
-  const [questionIndex, setQuestionIndex] = useState(0)
-  const [selectedAnswer, setSelectedAnswer] = useState('')
-  const [answered, setAnswered] = useState(false)
-  const [correctCount, setCorrectCount] = useState(0)
+  const [dbStageIds, setDbStageIds] = useState<Record<string, string>>({ ...demoLessonIds })
+  const [lessonQuiz, setLessonQuiz] = useState<Question[]>(() => resumedSession?.quiz || [])
+  const [currentLessonId, setCurrentLessonId] = useState(() => resumedSession?.stageId || '')
+  const [currentLessonLevel, setCurrentLessonLevel] = useState<CefrLevel>(() => resumedSession?.level || 'A1')
+  const [currentLessonStep, setCurrentLessonStep] = useState(() => resumedSession?.step || 1)
+  const [currentLessonPhase, setCurrentLessonPhase] = useState<1 | 2>(() => resumedSession?.phase || 1)
+  const [currentLessonLanguage, setCurrentLessonLanguage] = useState(() => resumedSession?.languageCode || language.code)
+  const [lessonIndex, setLessonIndex] = useState(() => resumedSession?.index || 0)
+  const [placementIndex, setPlacementIndex] = useState(0)
+  const [lessonSelectedAnswer, setLessonSelectedAnswer] = useState(() => resumedSession?.selected || '')
+  const [placementSelectedAnswer, setPlacementSelectedAnswer] = useState('')
+  const [answered, setAnswered] = useState(() => resumedSession?.answered || false)
+  const [correctCount, setCorrectCount] = useState(() => resumedSession?.correct || 0)
   const lessonCompletionInFlight = useRef(false)
+  const lessonStartInFlight = useRef(false)
+  const placementStartInFlight = useRef(false)
+  const placementSubmissionInFlight = useRef(false)
   const [placementAnswers, setPlacementAnswers] = useState<string[]>([])
   const [placementQuestions, setPlacementQuestions] = useState<PlacementQuestion[]>([])
   const [placementLanguageCode, setPlacementLanguageCode] = useState(language.code)
@@ -72,11 +89,12 @@ export default function App() {
   const [placementLevel, setPlacementLevel] = useState<CefrLevel>('A1')
   const [notice, setNotice] = useState('')
 
-  const currentQuestion = lessonQuiz[questionIndex]
+  const currentQuestion = lessonQuiz[lessonIndex]
   const languageProgress = useMemo(() => Math.min(100, stats.languageProgress[language.code] || 0), [stats.languageProgress, language.code])
 
   useEffect(() => {
-    localStorage.setItem('lingua-stats', JSON.stringify(stats))
+    const accountKey = localStorage.getItem('lingua-account-id') || 'guest'
+    localStorage.setItem(`lingua-stats:${accountKey}`, JSON.stringify(stats))
   }, [stats])
 
   useEffect(() => {
@@ -84,10 +102,22 @@ export default function App() {
     supabase.from('languages').select('code').eq('is_active', true).then(({ data, error }) => {
       if (!error && data?.length === 4) setDbLanguages(true)
     })
+    supabase.from('lessons').select('id,stage_key').not('stage_key', 'is', null).then(({ data }) => {
+      if (!data) return
+      const ids: Record<string, string> = { ...demoLessonIds }
+      for (const row of data) {
+        const [code, level, phase] = String(row.stage_key).split(':')
+        if (['en','de','ru','ja'].includes(code) && ['A1','A2','B1','B2','C1','C2'].includes(level) && ['1','2'].includes(phase)) ids[learningStageId(code, level as CefrLevel, Number(phase) as 1|2)] = row.id
+      }
+      setDbStageIds(ids)
+    })
     supabase.auth.getUser().then(({ data }) => {
-      if (data.user) setAuthUser({ id: data.user.id, email: data.user.email })
+      if (data.user) { localStorage.setItem('lingua-account-id', data.user.id); setStats(readStats()); setAuthUser({ id: data.user.id, email: data.user.email }) }
     })
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      const id = session?.user?.id || 'guest'
+      localStorage.setItem('lingua-account-id', id)
+      setStats(readStats())
       setAuthUser(session?.user ? { id: session.user.id, email: session.user.email } : null)
     })
     return () => listener.subscription.unsubscribe()
@@ -98,11 +128,11 @@ export default function App() {
     let cancelled = false
     supabase.from('lesson_progress').select('lesson_id,score').eq('user_id', authUser.id).eq('status', 'completed').then(({ data }) => {
       if (cancelled || !data) return
-      const knownStageIds = Object.keys(demoLessonIds).flatMap((code) => completedStageIds(code))
+      const stageIdByRemoteId = Object.fromEntries(Object.entries(dbStageIds).map(([stageId, remoteId]) => [remoteId, stageId]))
       const remoteLessonIds: string[] = []
       let remoteXp = 0
       for (const row of data) {
-        if (knownStageIds.includes(row.lesson_id)) remoteLessonIds.push(row.lesson_id)
+        if (stageIdByRemoteId[row.lesson_id]) remoteLessonIds.push(stageIdByRemoteId[row.lesson_id])
         remoteXp += Math.round((row.score || 0) / 2)
       }
       setStats((current) => {
@@ -111,7 +141,12 @@ export default function App() {
       })
     })
     return () => { cancelled = true }
-  }, [authUser])
+  }, [authUser, dbStageIds])
+
+  useEffect(() => {
+    if (page !== 'lesson' || !lessonQuiz.length) return
+    localStorage.setItem(activeSessionKey(), JSON.stringify({ languageCode: currentLessonLanguage, level: currentLessonLevel, phase: currentLessonPhase, stageId: currentLessonId, step: currentLessonStep, quiz: lessonQuiz, index: lessonIndex, selected: lessonSelectedAnswer, correct: correctCount, answered }))
+  }, [page, currentLessonLanguage, currentLessonLevel, currentLessonPhase, currentLessonId, currentLessonStep, lessonQuiz, lessonIndex, lessonSelectedAnswer, correctCount])
 
   useEffect(() => {
     if (!notice) return
@@ -127,35 +162,44 @@ export default function App() {
 
   function changeLanguage(code: string) {
     const next = languages.find((item) => item.code === code)
-    if (next) { setLanguage(next); localStorage.setItem('lingua-language', next.code) }
+    if (next) { if (page === 'lesson' && next.code !== currentLessonLanguage) navigate('courses'); setLanguage(next); localStorage.setItem('lingua-language', next.code) }
   }
 
-  function startLesson() {
-    const stage = nextLearningStage(language.code, stats.completedLessonIds, stats.learningTrack)
-    const stageId = learningStageId(language.code, stage.level)
+  async function startLesson(review?: { level: CefrLevel; phase: 1 | 2 }) {
+    if (lessonStartInFlight.current) return
+    lessonStartInFlight.current = true
+    const stage = review ? learningStages.find((item) => item.level === review.level && item.phase === review.phase)! : nextLearningStage(language.code, stats.completedLessonIds, stats.learningTrack)
+    const stageId = learningStageId(language.code, stage.level, stage.phase)
+    setCurrentLessonPhase(stage.phase)
+    setCurrentLessonLanguage(language.code)
     setCurrentLessonId(stageId)
     setCurrentLessonLevel(stage.level)
-    setCurrentLessonStep(learningStages.findIndex((item) => item.level === stage.level) + 1)
-    setLessonQuiz(createPracticeSession(language.code, stage.level))
+    setCurrentLessonStep((learningStages.findIndex((item) => item.level === stage.level && item.phase === stage.phase) + 1))
+    let quiz: Question[]
+    try { quiz = await createPracticeSession(language.code, stage.level, stage.phase) }
+    catch { lessonStartInFlight.current = false; setNotice('Não foi possível carregar as questões. Verifique sua conexão e tente novamente.'); return }
+    setLessonQuiz(quiz)
+    localStorage.setItem(activeSessionKey(), JSON.stringify({ languageCode: language.code, level: stage.level, phase: stage.phase, stageId, step: learningStages.findIndex((item) => item.level === stage.level && item.phase === stage.phase) + 1, quiz, index: 0, selected: '', correct: 0 }))
     lessonCompletionInFlight.current = false
-    setQuestionIndex(0)
+    setLessonIndex(0)
     setCorrectCount(0)
-    setSelectedAnswer('')
+    setLessonSelectedAnswer('')
     setAnswered(false)
     navigate('lesson')
+    lessonStartInFlight.current = false
   }
 
   function checkAnswer() {
-    if (!selectedAnswer || answered) return
-    const isCorrect = selectedAnswer === currentQuestion.answer
+    if (!lessonSelectedAnswer || answered) return
+    const isCorrect = lessonSelectedAnswer === currentQuestion.answer
     setAnswered(true)
     if (isCorrect) setCorrectCount((value) => value + 1)
   }
 
   async function nextQuestion() {
-    if (questionIndex < lessonQuiz.length - 1) {
-      setQuestionIndex((value) => value + 1)
-      setSelectedAnswer('')
+    if (lessonIndex < lessonQuiz.length - 1) {
+      setLessonIndex((value) => value + 1)
+      setLessonSelectedAnswer('')
       setAnswered(false)
       return
     }
@@ -165,7 +209,7 @@ export default function App() {
     const alreadyCompleted = stats.completedLessonIds.includes(lessonId)
     // checkAnswer already added the final correct answer to correctCount.
     const gainedXp = alreadyCompleted ? 0 : correctCount * 10
-    const today = new Date().toISOString().slice(0, 10)
+    const today = localDateKey()
     setStats((value) => {
       const isNewDay = value.lastStudyDate !== today
       const newMinutes = (isNewDay ? 0 : value.studyMinutesToday) + 5
@@ -177,33 +221,48 @@ export default function App() {
       return { ...value, xp: value.xp + gainedXp, completed: completedLessonIds.length, completedLessonIds, daysStudied: value.daysStudied + (isNewDay ? 1 : 0), studyMinutesToday: newMinutes, lastStudyDate: today, history: history.slice(-30), languageProgress: getLanguageProgress(completedLessonIds, value.learningTrack) }
     })
     let synced = false
-    if (supabase && authUser && !alreadyCompleted && lessonId === demoLessonIds[language.code]) {
+    const remoteLessonId = dbStageIds[lessonId]
+    if (supabase && authUser && !alreadyCompleted && remoteLessonId) {
       const { error } = await supabase.from('lesson_progress').upsert({
         user_id: authUser.id,
-        lesson_id: lessonId,
+        lesson_id: remoteLessonId,
         status: 'completed',
         score: Math.round((correctCount / lessonQuiz.length) * 100),
         completed_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }, { onConflict: 'user_id,lesson_id' })
       synced = !error
-      if (error) setNotice('Lição concluída. O progresso ficou salvo neste dispositivo, mas não sincronizou com sua conta.')
+      if (error) setNotice('Etapa concluída localmente. A sincronização falhou; seu progresso permanece salvo neste dispositivo.')
     }
     setNotice(alreadyCompleted
-      ? 'Fase revisada. O XP e o progresso desta fase já foram contabilizados.'
-      : `Fase concluída! Você ganhou ${gainedXp} XP.${synced ? ' Progresso sincronizado.' : authUser ? ' Progresso salvo neste dispositivo.' : ''}`)
+      ? 'Etapa revisada. O XP e o progresso já foram contabilizados.'
+      : `Etapa concluída! Você ganhou ${gainedXp} XP.${synced ? ' Progresso sincronizado.' : ' Progresso salvo neste dispositivo.'}`)
+    localStorage.removeItem(activeSessionKey())
     navigate('home')
   }
 
-  function beginPlacement() {
-    setPlacementQuestions(createPlacementSession(language.code))
+  async function beginPlacement() {
+    if (placementStartInFlight.current) return
+    placementStartInFlight.current = true
+    placementSubmissionInFlight.current = false
+    let session: PlacementQuestion[]
+    try {
+      const questionBank = await import('./placementContent')
+      session = questionBank.createPlacementSession(language.code)
+    } catch {
+      placementStartInFlight.current = false
+      setNotice('Não foi possível carregar o nivelamento. Verifique sua conexão e tente novamente.')
+      return
+    }
+    setPlacementQuestions(session)
     setPlacementLanguageCode(language.code)
-    setQuestionIndex(0)
+    setPlacementIndex(0)
     setPlacementAnswers([])
     setPlacementScore(null)
-    setSelectedAnswer('')
+    setPlacementSelectedAnswer('')
     setAnswered(false)
     navigate('placement')
+    placementStartInFlight.current = false
   }
 
   function completeOnboarding(selectedLanguage: string, selectedTrack: LearningTrack) {
@@ -237,6 +296,8 @@ export default function App() {
     }
     const user = response.data.user
     if (user) {
+      localStorage.setItem('lingua-account-id', user.id)
+      setStats(readStats())
       setAuthUser({ id: user.id, email: user.email })
       if (authMode === 'signup') {
         const { error: profileError } = await supabase.from('profiles').upsert({ id: user.id, display_name: authMode === 'signup' ? name : String(user.user_metadata?.display_name || user.email?.split('@')[0] || '') }, { onConflict: 'id', ignoreDuplicates: true })
@@ -249,6 +310,8 @@ export default function App() {
 
   async function signOut() {
     if (supabase) await supabase.auth.signOut()
+    localStorage.setItem('lingua-account-id', 'guest')
+    setStats(readStats())
     setAuthUser(null)
     setNotice('Você saiu da conta.')
   }
@@ -267,7 +330,7 @@ export default function App() {
         <div className="brand"><span className="brand-mark"><Globe2 size={23} /></span><span>LINGUA<small>LEARN WITHOUT LIMITS</small></span></div>
         <div className="workspace-label">SEU ESPAÇO</div>
         <nav className="side-nav" aria-label="Navegação principal">
-          {navItems.map(({ id, icon: Icon, label }) => <button key={id} className={`nav-item ${page === id ? 'active' : ''}`} onClick={() => navigate(id)}><Icon size={18} /><span>{label}</span>{id === 'reviews' && stats.completed > 0 && <i className="nav-dot" />}</button>)}
+          {navItems.map(({ id, icon: Icon, label }) => <button key={id} className={`nav-item ${page === id ? 'active' : ''}`} onClick={() => id === 'placement' ? beginPlacement() : navigate(id)}><Icon size={18} /><span>{label}</span>{id === 'reviews' && stats.completed > 0 && <i className="nav-dot" />}</button>)}
         </nav>
         <div className="sidebar-course">
           <div className="sidebar-course-label">IDIOMA ATIVO</div>
@@ -277,7 +340,6 @@ export default function App() {
           <div className="course-mini-progress"><span><i style={{ width: `${languageProgress}%` }} /></span><small>{languageProgress}% da trilha</small></div>
         </div>
         <div className="sidebar-bottom">
-          <button className="nav-item" onClick={() => setNotice('Configurações de conta e notificações serão adicionadas em uma próxima etapa.')}><Settings size={18} /><span>Configurações</span></button>
           {authUser ? <button className="nav-item" onClick={signOut}><LogOut size={18} /><span>Sair da conta</span></button> : <button className="nav-item" onClick={() => { setAuthOpen(true); setAuthMode('login') }}><LogIn size={18} /><span>Entrar</span></button>}
           <div className="sidebar-note"><ShieldCheck size={15} /> Seu progresso fica salvo neste dispositivo.</div>
         </div>
@@ -289,7 +351,7 @@ export default function App() {
           <button className="icon-button mobile-menu" onClick={() => setMobileNav(true)} aria-label="Abrir menu"><Menu size={20} /></button>
           <div className="breadcrumb">Workspace <ChevronRight size={14} /> <strong>{pageTitle(page)}</strong></div>
           <div className="topbar-actions">
-            <div className="connection-pill"><span className={dbLanguages ? 'status-led online' : 'status-led'} />{dbLanguages ? 'Sincronizado' : 'Modo demonstração'}</div>
+            <div className="connection-pill"><span className={dbLanguages ? 'status-led online' : 'status-led'} />{authUser ? 'Conta conectada · sincronização parcial' : dbLanguages ? 'Banco conectado · progresso local' : 'Modo demonstração'}</div>
             <button className="profile-chip" onClick={() => authUser ? navigate('profile') : setAuthOpen(true)}><span className="avatar-small">{authUser?.email?.[0]?.toUpperCase() || 'L'}</span><span>{authUser?.email?.split('@')[0] || 'Visitante'}</span><ChevronDown size={14} /></button>
           </div>
         </header>
@@ -297,13 +359,13 @@ export default function App() {
         <div className="page-content">
           {!hasOnboarded && <Onboarding language={language} track={stats.learningTrack} onComplete={completeOnboarding} />}
           {page === 'home' && <Dashboard language={language} stats={stats} progress={languageProgress} signedIn={!!authUser} onStart={startLesson} onCourses={() => navigate('courses')} onPlacement={beginPlacement} onLanguage={changeLanguage} onAuth={() => setAuthOpen(true)} />}
-          {page === 'courses' && <Courses language={language} progress={languageProgress} onLanguage={changeLanguage} onStart={startLesson} currentLevel={nextLearningStage(language.code, stats.completedLessonIds, stats.learningTrack).level} completedLevels={levels.filter((item) => stats.completedLessonIds.includes(learningStageId(language.code, item.code as CefrLevel))).map((item) => item.code)} />}
-          {page === 'lesson' && currentQuestion && <Lesson language={language} question={currentQuestion} level={currentLessonLevel} step={currentLessonStep} index={questionIndex} total={lessonQuiz.length} selected={selectedAnswer} answered={answered} onSelect={setSelectedAnswer} onCheck={checkAnswer} onNext={nextQuestion} onBack={() => navigate('courses')} />}
-          {page === 'placement' && placementQuestions[questionIndex] && <Placement language={languages.find((item) => item.code === placementLanguageCode) || language} question={placementQuestions[questionIndex]} index={questionIndex} total={placementQuestions.length} selected={selectedAnswer} answers={placementAnswers} onSelect={setSelectedAnswer} onNext={() => {
-            if (!selectedAnswer) return
-            const nextAnswers = [...placementAnswers, selectedAnswer]
+          {page === 'courses' && <Courses language={language} progress={languageProgress} onLanguage={changeLanguage} onStart={startLesson} completedStageIds={stats.completedLessonIds} onReview={(level, phase) => startLesson({ level, phase })} currentLevel={nextLearningStage(language.code, stats.completedLessonIds, stats.learningTrack).level} completedLevels={levels.filter((item) => [1,2].every((phase) => stats.completedLessonIds.includes(learningStageId(language.code, item.code as CefrLevel, phase as 1|2)))).map((item) => item.code)} />}
+          {page === 'lesson' && currentQuestion && <Lesson language={language} question={currentQuestion} level={currentLessonLevel} step={currentLessonStep} phase={currentLessonPhase} index={lessonIndex} total={lessonQuiz.length} selected={lessonSelectedAnswer} answered={answered} onSelect={setLessonSelectedAnswer} onCheck={checkAnswer} onNext={nextQuestion} onBack={() => navigate('courses')} />}
+          {page === 'placement' && placementQuestions[placementIndex] && <Placement language={languages.find((item) => item.code === placementLanguageCode) || language} question={placementQuestions[placementIndex]} index={placementIndex} total={placementQuestions.length} selected={placementSelectedAnswer} answers={placementAnswers} onSelect={setPlacementSelectedAnswer} onNext={() => {
+            if (!placementSelectedAnswer) return
+            const nextAnswers = [...placementAnswers, placementSelectedAnswer]
             setPlacementAnswers(nextAnswers)
-            if (questionIndex < placementQuestions.length - 1) { setQuestionIndex((value) => value + 1); setSelectedAnswer('') }
+            if (placementIndex < placementQuestions.length - 1) { setPlacementIndex((value) => value + 1); setPlacementSelectedAnswer('') }
             else { void submitPlacementWith(nextAnswers) }
           }} onCancel={() => navigate('home')} />}
           {page === 'result' && placementScore !== null && <Result language={languages.find((item) => item.code === placementLanguageCode) || language} score={placementScore} answers={placementAnswers} questions={placementQuestions} estimatedLevel={placementLevel} onCourses={() => navigate('courses')} onRetake={beginPlacement} />}
@@ -318,6 +380,8 @@ export default function App() {
   )
 
   async function submitPlacementWith(answers: string[]) {
+    if (placementSubmissionInFlight.current) return
+    placementSubmissionInFlight.current = true
     const score = answers.reduce((sum, answer, index) => sum + (answer === placementQuestions[index].answer ? 1 : 0), 0)
     const overall = estimateCefrLevel(placementQuestions, answers)
     setPlacementAnswers(answers)
@@ -342,6 +406,7 @@ export default function App() {
       if (error) setNotice('Resultado calculado. Não foi possível sincronizar com a conta agora.')
     }
     navigate('result')
+    placementSubmissionInFlight.current = false
   }
 }
 
@@ -397,26 +462,27 @@ function Stat({ icon: Icon, label, value, tone }: { icon: typeof Zap; label: str
   return <div className="stat-card"><span className={`stat-icon ${tone}`}><Icon size={17} /></span><span className="stat-copy"><small>{label}</small><strong>{value}</strong></span><span className="stat-detail">LINGUA</span></div>
 }
 
-function Courses({ language, progress, onLanguage, onStart, currentLevel, completedLevels }: { language: typeof languages[number]; progress: number; onLanguage: (code: string) => void; onStart: () => void; currentLevel: CefrLevel; completedLevels: string[] }) {
+function Courses({ language, progress, onLanguage, onStart, currentLevel, completedLevels, completedStageIds: doneIds, onReview }: { language: typeof languages[number]; progress: number; onLanguage: (code: string) => void; onStart: () => void; currentLevel: CefrLevel; completedLevels: string[]; completedStageIds: string[]; onReview: (level: CefrLevel, phase: 1 | 2) => void }) {
   return <>
     <div className="page-intro"><div className="eyebrow"><BookOpen size={14} /> SUA TRILHA DE APRENDIZADO</div><h1>Cursos e níveis</h1><p>Escolha um idioma para ver sua jornada. Cada trilha segue a referência CEFR.</p></div>
     <div className="course-switcher">{languages.map((item) => <button key={item.code} className={`course-language ${item.code === language.code ? 'active' : ''}`} onClick={() => onLanguage(item.code)}><span>{item.flag}</span>{item.name}</button>)}</div>
     <section className={`course-banner ${language.tint}`}><span className="course-flag">{language.flag}</span><div><small>CURSO DE {language.name.toUpperCase()}</small><h2>{language.native}</h2><p>{language.description}</p></div><div className="course-banner-progress"><span>SEU PROGRESSO</span><strong>{progress}%</strong><div className="progress-track"><i style={{ width: `${progress}%` }} /></div></div></section>
-    <div className="section-heading course-level-heading"><div><div className="eyebrow">6 ETAPAS PROGRESSIVAS</div><h2>Trilha CEFR</h2></div><span className="outline-badge"><GraduationCap size={15} /> A1 — C2</span></div>
+    <div className="section-heading course-level-heading"><div><div className="eyebrow">12 ETAPAS · 2 POR NÍVEL</div><h2>Trilha CEFR</h2></div><span className="outline-badge"><GraduationCap size={15} /> A1 — C2</span></div>
     <div className="level-list">{levels.map((item) => {
       const active = item.code === currentLevel
       const completed = completedLevels.includes(item.code)
       const unlocked = active || completed
-      return <div key={item.code} className={`level-row ${active ? 'current' : ''} ${!unlocked ? 'locked' : ''}`}><div className={`level-badge ${active ? 'badge-current' : ''}`}>{item.code}</div><div className="level-copy"><h3>{item.name}</h3><p>{item.detail}</p></div><div className="level-row-meta">{active ? <><span className="level-progress-label">{progress}% da trilha</span><div className="tiny-progress"><i style={{ width: `${progress}%` }} /></div></> : <span className="lock-label">{completed ? 'Concluído' : 'Bloqueado'}</span>}</div>{active ? <button className="button button-primary level-action" onClick={onStart}>Continuar trilha <ChevronRight size={15} /></button> : completed ? <Check className="lock-symbol" size={17} /> : <span className="lock-symbol">⌑</span>}</div>
+      const stageButtons = ([1,2] as const).filter((phase) => doneIds.includes(learningStageId(language.code, item.code as CefrLevel, phase)))
+      return <div key={item.code} className={`level-row ${active ? 'current' : ''} ${!unlocked ? 'locked' : ''}`}><div className={`level-badge ${active ? 'badge-current' : ''}`}>{item.code}</div><div className="level-copy"><h3>{item.name}</h3><p>{item.detail}</p></div><div className="level-row-meta">{active ? <><span className="level-progress-label">{progress}% da trilha</span><div className="tiny-progress"><i style={{ width: `${progress}%` }} /></div></> : <span className="lock-label">{completed ? 'Concluído' : 'Bloqueado'}</span>}</div>{active ? <div className="level-action-group"><button className="button button-primary level-action" onClick={onStart}>Continuar trilha <ChevronRight size={15} /></button>{stageButtons.map((phase) => <button key={phase} className="button button-outline level-action" onClick={() => onReview(item.code as CefrLevel, phase)}>Revisar etapa {phase}</button>)}</div> : completed ? <div className="level-action-group">{stageButtons.map((phase) => <button key={phase} className="button button-outline level-action" onClick={() => onReview(item.code as CefrLevel, phase)}>Revisar etapa {phase}</button>)}</div> : <span className="lock-symbol">⌑</span>}</div>
     })}</div>
-    <div className="content-note"><ShieldCheck size={16} /> No MVP, a lição inicial é uma demonstração interativa. Os cursos completos serão cadastrados no painel de conteúdo.</div>
+    <div className="content-note"><ShieldCheck size={16} /> Cada etapa tem cinco questões originais; conclua as etapas para avançar ou revise qualquer etapa já concluída.</div>
   </>
 }
 
-function Lesson({ language, question, level, step, index, total, selected, answered, onSelect, onCheck, onNext, onBack }: {
-  language: typeof languages[number]; question: Question; level: CefrLevel; step: number; index: number; total: number; selected: string; answered: boolean; onSelect: (answer: string) => void; onCheck: () => void; onNext: () => void; onBack: () => void
+function Lesson({ language, question, level, step, phase, index, total, selected, answered, onSelect, onCheck, onNext, onBack }: {
+  language: typeof languages[number]; question: Question; level: CefrLevel; step: number; phase: number; index: number; total: number; selected: string; answered: boolean; onSelect: (answer: string) => void; onCheck: () => void; onNext: () => void; onBack: () => void
 }) {
-  return <div className="lesson-wrap"><button className="back-link" onClick={onBack}><ChevronLeft size={16} /> Voltar para cursos</button><div className="lesson-topline"><span>{language.flag} {language.name} <i>/</i> {level} <i>/</i> Etapa {step} da trilha</span><span>{index + 1} de {total}</span></div><div className="lesson-progress"><i style={{ width: `${((index + 1) / total) * 100}%` }} /></div><div className="lesson-card"><div className="lesson-card-top"><span className="question-tag">{question.skill === 'Vocabulary' ? 'VOCABULÁRIO' : question.skill === 'Grammar' ? 'GRAMÁTICA' : 'LEITURA'}</span><span className="lesson-points"><Zap size={14} /> +10 XP</span></div><div className="lesson-center"><div className="lesson-orb"><BookOpen size={26} /></div><p className="lesson-instruction">{level} · ETAPA {step} · ESCOLHA A RESPOSTA CORRETA</p><h1>{question.prompt}</h1><div className="answer-options">{question.options.map((option, i) => <button key={option} className={`answer-option ${selected === option ? 'selected' : ''} ${answered && option === question.answer ? 'correct' : ''} ${answered && selected === option && !lastCorrectStyle(option, selected, question.answer) ? 'incorrect' : ''}`} onClick={() => !answered && onSelect(option)}><span className="option-index">{String.fromCharCode(65 + i)}</span>{option}{answered && option === question.answer && <Check className="option-check" size={17} />}</button>)}</div>{answered && <div className={`answer-feedback ${selected === question.answer ? 'good' : 'try-again'}`}><span>{selected === question.answer ? 'Muito bem!' : 'Quase lá!'}</span><p>{question.explanation}</p></div>}</div><div className="lesson-card-bottom"><span><Headphones size={15} /> Ouça, leia e pratique</span>{answered ? <button className="button button-primary" onClick={onNext}>{index + 1 === total ? 'Concluir etapa' : 'Continuar'} <ChevronRight size={16} /></button> : <button className="button button-primary" disabled={!selected} onClick={onCheck}>Verificar resposta <ChevronRight size={16} /></button>}</div></div><div className="lesson-help"><CircleHelp size={15} /> Conclua as cinco questões para avançar para a próxima etapa.</div></div>
+  return <div className="lesson-wrap"><button className="back-link" onClick={onBack}><ChevronLeft size={16} /> Voltar para cursos</button><div className="lesson-topline"><span>{language.flag} {language.name} <i>/</i> {level} <i>/</i> Etapa {phase} de 2 · posição {step} da trilha</span><span>{index + 1} de {total}</span></div><div className="lesson-progress"><i style={{ width: `${((index + 1) / total) * 100}%` }} /></div><div className="lesson-card"><div className="lesson-card-top"><span className="question-tag">{question.skill === 'Vocabulary' ? 'VOCABULÁRIO' : question.skill === 'Grammar' ? 'GRAMÁTICA' : 'LEITURA'}</span><span className="lesson-points"><Zap size={14} /> +10 XP</span></div><div className="lesson-center"><div className="lesson-orb"><BookOpen size={26} /></div><p className="lesson-instruction">{level} · ETAPA {phase} · ESCOLHA A RESPOSTA CORRETA</p><h1>{question.prompt}</h1><div className="answer-options">{question.options.map((option, i) => <button key={option} className={`answer-option ${selected === option ? 'selected' : ''} ${answered && option === question.answer ? 'correct' : ''} ${answered && selected === option && !lastCorrectStyle(option, selected, question.answer) ? 'incorrect' : ''}`} onClick={() => !answered && onSelect(option)}><span className="option-index">{String.fromCharCode(65 + i)}</span>{option}{answered && option === question.answer && <Check className="option-check" size={17} />}</button>)}</div>{answered && <div className={`answer-feedback ${selected === question.answer ? 'good' : 'try-again'}`}><span>{selected === question.answer ? 'Muito bem!' : 'Quase lá!'}</span><p>{question.explanation}</p></div>}</div><div className="lesson-card-bottom"><span><Headphones size={15} /> Ouça, leia e pratique</span>{answered ? <button className="button button-primary" onClick={onNext}>{index + 1 === total ? 'Concluir etapa' : 'Continuar'} <ChevronRight size={16} /></button> : <button className="button button-primary" disabled={!selected} onClick={onCheck}>Verificar resposta <ChevronRight size={16} /></button>}</div></div><div className="lesson-help"><CircleHelp size={15} /> Conclua as cinco questões para avançar para a próxima etapa.</div></div>
 }
 
 function lastCorrectStyle(option: string, selected: string, answer: string) { return option === answer || selected !== option && selected !== answer }
@@ -451,20 +517,21 @@ function Result({ language, score, answers, questions: items, estimatedLevel, on
         return <div className="skill-result" key={skill}><span>{skill === 'Reading' ? 'Leitura' : skill === 'Grammar' ? 'Gramática' : 'Vocabulário'}</span><strong>{percent}%</strong><div className="tiny-progress"><i style={{ width: `${percent}%` }} /></div></div>
       })}<div className="skill-not-rated"><Headphones size={16} /><span>Listening, escrita e fala</span><small>Não avaliados neste teste</small></div></div>
     </div>
+    <details className="panel result-review"><summary>Conferir respostas e explicações</summary><ol>{items.map((item, index) => <li key={`${item.level}-${index}`}><strong>{item.level} · {item.skill === 'Reading' ? 'Leitura' : item.skill === 'Grammar' ? 'Gramática' : 'Vocabulário'} — {item.prompt}</strong><p>Sua resposta: {answers[index] || 'Sem resposta'}{answers[index] === item.answer ? ' · correta' : ` · correta: ${item.answer}`}</p><small>{item.explanation}</small></li>)}</ol></details>
     <div className="result-actions"><button className="button button-primary" onClick={onCourses}>Ver minha trilha <ChevronRight size={16} /></button><button className="button button-outline" onClick={onRetake}><RotateCcw size={15} /> Refazer teste</button></div>
   </div>
 }
 
 function Reviews({ language, onStart }: { language: typeof languages[number]; onStart: () => void }) {
-  return <><div className="page-intro"><div className="eyebrow"><RotateCcw size={14} /> FIXAR O QUE APRENDEU</div><h1>Revisões</h1><p>Revisar em intervalos ajuda a manter as palavras na memória.</p></div><section className="panel review-empty"><div className="review-art"><div className="review-cube"><RotateCcw size={31} /></div><Sparkles size={20} className="review-spark" /></div><span className="eyebrow">{language.flag} {language.name}</span><h2>Seu caderno está começando.</h2><p>Conclua uma lição para criar sua primeira lista de palavras e revisar o que aprendeu.</p><button className="button button-primary" onClick={onStart}>Começar uma lição <ChevronRight size={16} /></button></section></>
+  return <><div className="page-intro"><div className="eyebrow"><RotateCcw size={14} /> FIXAR O QUE APRENDEU</div><h1>Revisões</h1><p>Revisar em intervalos ajuda a manter as palavras na memória.</p></div><section className="panel review-empty"><div className="review-art"><div className="review-cube"><RotateCcw size={31} /></div><Sparkles size={20} className="review-spark" /></div><span className="eyebrow">{language.flag} {language.name}</span><h2>Seu caderno está começando.</h2><p>O caderno de palavras e a agenda de revisão ainda não estão disponíveis; suas lições continuam funcionando normalmente.</p><button className="button button-primary" onClick={onStart}>Começar uma lição <ChevronRight size={16} /></button></section></>
 }
 
 function Profile({ language, stats, progress, onPlacement }: { language: typeof languages[number]; stats: SavedStats; progress: number; onPlacement: () => void }) {
   const daily = Array.from({ length: 7 }, (_, index) => {
     const date = new Date()
-    date.setUTCHours(0, 0, 0, 0)
-    date.setUTCDate(date.getUTCDate() - (6 - index))
-    const dateKey = date.toISOString().slice(0, 10)
+    date.setHours(12, 0, 0, 0)
+    date.setDate(date.getDate() - (6 - index))
+    const dateKey = localDateKey(date)
     return { date: dateKey, minutes: stats.history.find((day) => day.date === dateKey)?.minutes || 0 }
   })
   return <>
@@ -472,7 +539,7 @@ function Profile({ language, stats, progress, onPlacement }: { language: typeof 
     <div className="profile-summary panel"><div className="profile-avatar">✦</div><div className="profile-summary-copy"><span className="eyebrow">ESTUDANTE LINGUA</span><h2>Seu perfil de aprendizagem</h2><p>Você está construindo sua jornada de {language.name}.</p></div><div className="profile-summary-stat"><span>{stats.xp.toLocaleString('pt-BR')}</span><small>XP total</small></div></div>
     <div className="stats-grid profile-stats"><Stat icon={Zap} label="XP conquistados" value={stats.xp.toLocaleString('pt-BR')} tone="violet" /><Stat icon={BookOpen} label="Etapas concluídas" value={String(stats.completed)} tone="mint" /><Stat icon={Flame} label="Dias estudados" value={String(stats.daysStudied)} tone="orange" /><Stat icon={Target} label="Progresso da trilha" value={`${progress}%`} tone="blue" /></div>
     <section className="panel evolution-panel"><div className="section-heading"><div><div className="eyebrow">ÚLTIMOS 7 DIAS</div><h2>Minutos de estudo</h2></div><span className="outline-badge"><span className="status-led online" /> Neste dispositivo</span></div>
-      {stats.history.length ? <div className="chart-wrap"><div className="chart-y-labels"><span>30 min</span><span>20 min</span><span>10 min</span><span>0</span></div><div className="chart-area"><div className="chart-gridline line-one" /><div className="chart-gridline line-two" /><div className="chart-gridline line-three" /><div className="chart-bars">{daily.map(({ date, minutes }) => <div className="chart-bar-item" key={date}><div className="chart-bar-track"><i style={{ height: `${Math.min(100, minutes / 30 * 100)}%` }} /></div><span>{new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${date}T12:00:00Z`)).replace('.', '')}</span></div>)}</div></div></div> : <div className="chart-empty">Sua atividade aparecerá aqui depois da primeira lição.</div>}
+      {stats.history.length ? <div className="chart-wrap"><div className="chart-y-labels"><span>30 min</span><span>20 min</span><span>10 min</span><span>0</span></div><div className="chart-area"><div className="chart-gridline line-one" /><div className="chart-gridline line-two" /><div className="chart-gridline line-three" /><div className="chart-bars">{daily.map(({ date, minutes }) => <div className="chart-bar-item" key={date}><div className="chart-bar-track"><i style={{ height: `${Math.min(100, minutes / 30 * 100)}%` }} /></div><span>{new Intl.DateTimeFormat('pt-BR', { weekday: 'short' }).format(new Date(`${date}T12:00:00`)).replace('.', '')}</span></div>)}</div></div></div> : <div className="chart-empty">Sua atividade aparecerá aqui depois da primeira lição.</div>}
     </section>
     <section className="panel profile-assessment"><div><div className="eyebrow">SEU PRÓXIMO MARCO</div><h3>Faça um nivelamento rápido</h3><p>Descubra um ponto de partida para {language.name}. O teste indica apenas as habilidades que consegue avaliar.</p></div><button className="button button-primary" onClick={onPlacement}>Fazer teste <ChevronRight size={16} /></button></section>
   </>

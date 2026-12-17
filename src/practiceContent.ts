@@ -22,7 +22,7 @@ export const practiceQuestionBank: Record<string, Partial<Record<CefrLevel, Ques
       q(['Vocabulary','“I’m looking forward to hearing from you.” A pessoa…',['espera com interesse uma resposta','está preocupada com uma ligação','não quer receber notícias','já respondeu à mensagem'],0,'“Look forward to” expressa expectativa positiva.']),
     ],
     B2: [
-      q(['Grammar','Choose the best completion: “The plan, ___ ambitious, is achievable with adequate funding.”',['despite','although','albeit','however'],2,'“Albeit” introduz uma concessão reduzida: embora ambicioso.']),
+      q(['Grammar','Complete: “The plan is ___ ambitious that it requires additional funding.”',['so','such','too','enough'],0,'A estrutura “so + adjective + that” expressa intensidade e consequência.']),
       q(['Vocabulary','“The evidence lends weight to the claim.” A evidência…',['enfraquece a afirmação','dá mais credibilidade à afirmação','não tem relação com a afirmação','prova que a afirmação é falsa'],1,'“Lend weight to” significa dar suporte/peso a uma afirmação.']),
       q(['Reading','“The company’s profits rose, largely because it sold assets rather than because its core business improved.” O crescimento veio principalmente de…',['melhora duradoura da atividade principal','venda de ativos','queda dos preços','aumento de funcionários'],1,'O texto distingue venda de ativos de melhora operacional.']),
       q(['Grammar','Choose the correct form: “I’d rather you ___ the figures before sending the report.”',['check','checked','will check','have checked'],1,'“Would rather + sujeito” normalmente usa passado para preferência presente.']),
@@ -92,7 +92,7 @@ export const practiceQuestionBank: Record<string, Partial<Record<CefrLevel, Ques
       q(['Grammar','Complete: “Когда гости пришли, мы уже ___ стол.”',['накрыли','накрываем','накрыть','накрывали бы'],0,'A ação concluída antes da chegada usa passado perfectivo: накрыли.']),
       q(['Vocabulary','“Он взял на себя обязательство закончить проект.” Ele…',['assumiu o compromisso de terminar o projeto','recusou o projeto','pediu para começar outro projeto','delegou todas as tarefas'],0,'“Взять на себя обязательство” é assumir um compromisso.']),
       q(['Reading','“Сначала Олег хотел ехать на машине, но после прогноза снегопада решил воспользоваться поездом.” Por que Oleg mudou de ideia?',['O carro quebrou','Havia previsão de neve','O trem estava mais barato','Ele perdeu a carteira'],1,'O aviso de nevasca motivou a mudança para o trem.']),
-      q(['Grammar','Choose the correct completion: “Она спросила, ___ ли я получил письмо.”',['получил','получу','получать','получив'],0,'A pergunta indireta mantém o verbo no passado conforme o contexto.']),
+      q(['Grammar','Choose the correct completion: “Она спросила, ___ ли я письмо.”',['получил','получу','получать','получив'],0,'“Получил ли я письмо” é uma pergunta indireta completa, sem repetir o verbo.']),
       q(['Vocabulary','“Решение отложили до следующего месяца.” A decisão…',['foi adiada até o próximo mês','foi tomada no mês passado','foi anulada','foi antecipada'],0,'“Отложить” significa adiar.']),
     ],
     B2: [
@@ -113,7 +113,7 @@ export const practiceQuestionBank: Record<string, Partial<Record<CefrLevel, Ques
       q(['Grammar','Complete: “Не будь этих документов, установить последовательность событий ___ бы невозможно.”',['было','будет','есть','быть'],0,'“Не будь” é condição contrafactual; “было бы невозможно”.']),
       q(['Vocabulary','“Поддержка оказалась весьма условной.” O apoio…',['foi amplo e incondicional','mostrou-se bastante condicionado','foi retirado sem explicação','não chegou a ser discutido'],1,'“Условный” nesse contexto indica apoio dependente de condições.']),
       q(['Reading','“Рецензия не столько защищает автора, сколько показывает, что его критики применяют к нему более строгие критерии, чем к собственным сторонникам.” O argumento sugere que…',['o autor está sempre correto','os críticos podem estar usando padrões desiguais','os críticos apoiam o autor','a resenha ignora os critérios'],1,'A comparação aponta possível aplicação desigual dos critérios.']),
-      q(['Grammar','Choose the correct completion: “Как ни ___ его объяснение, сомнения не исчезли.”',['убедительно было','убедительным было бы','убедительно есть','убедительное было'],0,'A concessiva “как ни” pede a forma adverbial “убедительно было”.']),
+      q(['Grammar','Choose the correct completion: “Как ни ___ его объяснение, сомнения не исчезли.”',['убедительно было','убедительным было бы','убедительно есть','убедительное было'],0,'“Убедительно” é a forma curta neutra do adjetivo predicativo, concordando com “объяснение”; a estrutura expressa concessão.']),
       q(['Vocabulary','“Вывод был сформулирован с оговоркой.” A conclusão foi apresentada…',['sem qualquer condição','com uma ressalva explícita','como certeza absoluta','sem justificativa'],1,'“С оговоркой” significa com ressalva/condição.']),
     ],
   },

@@ -66,7 +66,7 @@ export const placementQuestionBank: Record<string, PlacementQuestion[]> = {
     ['C1','Grammar','Choose the correct reported-speech form: “Er behauptet, er ___ davon nichts gewusst.”',['hat','habe','hatte','wird'],1,'Konjunktiv I “habe” marca discurso indireto formal.'],
     ['C1','Vocabulary','“Die Maßnahme ist mit erheblichen Auflagen verbunden.” A medida…',['não tem condições','vem acompanhada de exigências consideráveis','foi aplicada sem aviso','é juridicamente impossível'],1,'“Mit Auflagen verbunden” significa sujeita a condições/restrições.'],
     ['C1','Reading','“Die Autorin verwirft die Ergebnisse nicht, mahnt jedoch zur Zurückhaltung bei ihrer Verallgemeinerung.” Qual é a posição?',['Ela descarta os resultados','Ela aceita os resultados, mas alerta contra generalizá-los','Ela considera tudo universalmente válido','Ela pede novos dados sem avaliar os atuais'],1,'“Jedoch” introduz a ressalva: cautela ao generalizar.'],
-    ['C1','Grammar','Complete: “Die Entscheidung, ___ man lange gerungen hatte, trat gestern in Kraft.”',['über die','an der','mit der','für die'],0,'A expressão é “um eine Entscheidung ringen”; aqui “über die” retoma “Entscheidung”.'],
+    ['C1','Grammar','Complete: “Die Entscheidung, ___ man lange gerungen hatte, trat gestern in Kraft.”',['um die','an der','mit der','für die'],0,'A expressão é “um eine Entscheidung ringen”; o pronome relativo acusativo retoma “die Entscheidung”.'],
     ['C1','Vocabulary','“Das Vorhaben lässt sich nicht ohne Weiteres umsetzen.” Isso significa que…',['pode ser executado imediatamente','não pode ser implementado sem dificuldade/condições adicionais','já foi concluído','não deveria ser discutido'],1,'“Nicht ohne Weiteres” significa não facilmente/sem mais.'],
     ['C2','Grammar','Choose the correct correlative construction: “Je genauer die Daten geprüft werden, ___ lassen sich Fehlinterpretationen vermeiden.”',['desto eher','umso dass','sofern','als ob'],0,'A correlação padrão é “je…, desto/umso…”.'],
     ['C2','Vocabulary','In context, “Er machte sich die Einwände zu eigen” means he…',['rejeitou as objeções','adotou as objeções como suas','anotou as objeções','respondeu às objeções com humor'],1,'“Sich etwas zu eigen machen” é incorporar/adotar algo.'],
@@ -151,12 +151,18 @@ export function createPlacementSession(languageCode: string): PlacementQuestion[
     }
     return candidates.slice(0, 4)
   })
-  return byLevel.map((item) => {
-    const options = [...item.options]
+  const positions = Array.from({ length: byLevel.length }, (_, index) => index % 4)
+  for (let i = positions.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[positions[i], positions[j]] = [positions[j], positions[i]]
+  }
+  return byLevel.map((item, index) => {
+    const options = item.options.filter((option) => option !== item.answer)
     for (let i = options.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1))
       ;[options[i], options[j]] = [options[j], options[i]]
     }
+    options.splice(positions[index], 0, item.answer)
     return { ...item, options }
   })
 }
