@@ -6,7 +6,9 @@ import {
   Sparkles, Target, Trophy, X, Zap,
 } from 'lucide-react'
 import { demoLessonIds, languages, levels, questions, type Question } from './content'
+import { createPlacementSession, type CefrLevel, type PlacementQuestion } from './placementContent'
 import { supabase } from './lib/supabase'
+import './placement.css'
 
 type Page = 'home' | 'courses' | 'lesson' | 'placement' | 'result' | 'reviews' | 'profile'
 type StudyDay = { date: string; minutes: number }
@@ -54,10 +56,12 @@ export default function App() {
   const [selectedAnswer, setSelectedAnswer] = useState('')
   const [answered, setAnswered] = useState(false)
   const [correctCount, setCorrectCount] = useState(0)
-  const [lastCorrect, setLastCorrect] = useState(false)
   const lessonCompletionInFlight = useRef(false)
   const [placementAnswers, setPlacementAnswers] = useState<string[]>([])
+  const [placementQuestions, setPlacementQuestions] = useState<PlacementQuestion[]>([])
+  const [placementLanguageCode, setPlacementLanguageCode] = useState(language.code)
   const [placementScore, setPlacementScore] = useState<number | null>(null)
+  const [placementLevel, setPlacementLevel] = useState<CefrLevel>('A1')
   const [notice, setNotice] = useState('')
 
   const quiz = remoteQuestions[language.code] || questions[language.code]
@@ -145,7 +149,6 @@ export default function App() {
   function checkAnswer() {
     if (!selectedAnswer || answered) return
     const isCorrect = selectedAnswer === currentQuestion.answer
-    setLastCorrect(isCorrect)
     setAnswered(true)
     if (isCorrect) setCorrectCount((value) => value + 1)
   }
@@ -194,6 +197,8 @@ export default function App() {
   }
 
   function beginPlacement() {
+    setPlacementQuestions(createPlacementSession(language.code))
+    setPlacementLanguageCode(language.code)
     setQuestionIndex(0)
     setPlacementAnswers([])
     setPlacementScore(null)
@@ -286,14 +291,14 @@ export default function App() {
           {page === 'home' && <Dashboard language={language} stats={stats} progress={languageProgress} signedIn={!!authUser} onStart={startLesson} onCourses={() => navigate('courses')} onPlacement={beginPlacement} onLanguage={changeLanguage} onAuth={() => setAuthOpen(true)} />}
           {page === 'courses' && <Courses language={language} progress={languageProgress} onLanguage={changeLanguage} onStart={startLesson} />}
           {page === 'lesson' && currentQuestion && <Lesson language={language} question={currentQuestion} index={questionIndex} total={quiz.length} selected={selectedAnswer} answered={answered} onSelect={setSelectedAnswer} onCheck={checkAnswer} onNext={nextQuestion} onBack={() => navigate('courses')} />}
-          {page === 'placement' && <Placement language={language} question={quiz[questionIndex]} index={questionIndex} total={quiz.length} selected={selectedAnswer} answers={placementAnswers} onSelect={setSelectedAnswer} onNext={() => {
+          {page === 'placement' && placementQuestions[questionIndex] && <Placement language={languages.find((item) => item.code === placementLanguageCode) || language} question={placementQuestions[questionIndex]} index={questionIndex} total={placementQuestions.length} selected={selectedAnswer} answers={placementAnswers} onSelect={setSelectedAnswer} onNext={() => {
             if (!selectedAnswer) return
             const nextAnswers = [...placementAnswers, selectedAnswer]
             setPlacementAnswers(nextAnswers)
-            if (questionIndex < quiz.length - 1) { setQuestionIndex((value) => value + 1); setSelectedAnswer('') }
+            if (questionIndex < placementQuestions.length - 1) { setQuestionIndex((value) => value + 1); setSelectedAnswer('') }
             else { void submitPlacementWith(nextAnswers) }
           }} onCancel={() => navigate('home')} />}
-          {page === 'result' && placementScore !== null && <Result language={language} score={placementScore} answers={placementAnswers} onCourses={() => navigate('courses')} onRetake={beginPlacement} />}
+          {page === 'result' && placementScore !== null && <Result language={languages.find((item) => item.code === placementLanguageCode) || language} score={placementScore} answers={placementAnswers} questions={placementQuestions} estimatedLevel={placementLevel} onCourses={() => navigate('courses')} onRetake={beginPlacement} />}
           {page === 'reviews' && <Reviews language={language} onStart={startLesson} />}
           {page === 'profile' && <Profile language={language} stats={stats} progress={languageProgress} onPlacement={beginPlacement} />}
         </div>
@@ -305,21 +310,26 @@ export default function App() {
   )
 
   async function submitPlacementWith(answers: string[]) {
-    const score = answers.reduce((sum, answer, index) => sum + (answer === quiz[index].answer ? 1 : 0), 0)
+    const score = answers.reduce((sum, answer, index) => sum + (answer === placementQuestions[index].answer ? 1 : 0), 0)
+    const overall = estimateCefrLevel(placementQuestions, answers)
     setPlacementAnswers(answers)
     setPlacementScore(score)
-    const overall = 'A1'
+    setPlacementLevel(overall)
     if (supabase && authUser) {
       const skills = ['Vocabulary', 'Grammar', 'Reading'] as const
       const skillScores: Record<string, number | null> = { Listening: null, Writing: null, Speaking: null }
       for (const skill of skills) {
-        const indexes = quiz.map((item, i) => item.skill === skill ? i : -1).filter((i) => i >= 0)
-        if (indexes.length) skillScores[skill] = Math.round(indexes.filter((i) => answers[i] === quiz[i].answer).length / indexes.length * 100)
+        const indexes = placementQuestions.map((item, i) => item.skill === skill ? i : -1).filter((i) => i >= 0)
+        if (indexes.length) skillScores[skill] = Math.round(indexes.filter((i) => answers[i] === placementQuestions[i].answer).length / indexes.length * 100)
       }
+      const perLevel = Object.fromEntries(levels.map(({ code }) => {
+        const indexes = placementQuestions.map((item, i) => item.level === code ? i : -1).filter((i) => i >= 0)
+        return [code, { correct: indexes.filter((i) => answers[i] === placementQuestions[i].answer).length, total: indexes.length }]
+      }))
       const { error } = await supabase.from('placement_results').insert({
-        user_id: authUser.id, language_code: language.code, overall_level: overall,
+        user_id: authUser.id, language_code: placementLanguageCode, overall_level: overall,
         skill_scores: skillScores,
-        report: { correct_answers: score, total_questions: quiz.length, assessment_type: 'quick_practice_estimate' },
+        report: { correct_answers: score, total_questions: placementQuestions.length, per_level: perLevel, assessment_type: 'placement_v2_multiple_choice_screening' },
       })
       if (error) setNotice('Resultado calculado. Não foi possível sincronizar com a conta agora.')
     }
@@ -329,6 +339,19 @@ export default function App() {
 
 function pageTitle(page: Page) {
   return ({ home: 'Início', courses: 'Cursos', lesson: 'Lição A1', placement: 'Teste de nível', result: 'Resultado', reviews: 'Revisões', profile: 'Meu progresso' })[page]
+}
+
+function estimateCefrLevel(items: PlacementQuestion[], answers: string[]): CefrLevel {
+  const codes = levels.map(({ code }) => code as CefrLevel)
+  let estimated: CefrLevel = 'A1'
+  for (const code of codes) {
+    const indexes = items.map((item, index) => item.level === code ? index : -1).filter((index) => index >= 0)
+    const correct = indexes.filter((index) => answers[index] === items[index].answer).length
+    // Require at least 3/4 correct at each preceding band before moving up.
+    if (indexes.length === 0 || correct / indexes.length < 0.75) break
+    estimated = code
+  }
+  return estimated
 }
 
 function Dashboard({ language, stats, progress, signedIn, onStart, onCourses, onPlacement, onLanguage, onAuth }: {
@@ -379,23 +402,31 @@ function Lesson({ language, question, index, total, selected, answered, onSelect
 function lastCorrectStyle(option: string, selected: string, answer: string) { return option === answer || selected !== option && selected !== answer }
 
 function Placement({ language, question, index, total, selected, answers, onSelect, onNext, onCancel }: {
-  language: typeof languages[number]; question: Question; index: number; total: number; selected: string; answers: string[]; onSelect: (answer: string) => void; onNext: () => void; onCancel: () => void
+  language: typeof languages[number]; question: PlacementQuestion; index: number; total: number; selected: string; answers: string[]; onSelect: (answer: string) => void; onNext: () => void; onCancel: () => void
 }) {
-  return <div className="placement-page"><div className="placement-page-head"><div><div className="eyebrow">NIVELAMENTO RÁPIDO <span className="eyebrow-divider">·</span> {language.flag} {language.name}</div><h1>Vamos encontrar seu começo.</h1><p>Responda sem pressa. Isso é uma atividade introdutória de prática, não um exame oficial.</p></div><button className="icon-button" onClick={onCancel} aria-label="Sair do teste"><X size={19} /></button></div><div className="placement-progress-meta"><span>Questão {index + 1} de {total}</span><span>{Math.round((index / total) * 100)}%</span></div><div className="progress-track placement-track"><i style={{ width: `${(index / total) * 100}%` }} /></div><div className="placement-question panel"><div className="question-label"><span className="question-mark">{question.skill === 'Vocabulary' ? <Languages size={17} /> : question.skill === 'Grammar' ? <BookOpen size={17} /> : <MessageCircle size={17} />}</span><span>{question.skill === 'Vocabulary' ? 'Vocabulário' : question.skill === 'Grammar' ? 'Gramática' : 'Leitura'}</span><span className="question-count">{answers.length} respondidas</span></div><h2>{question.prompt}</h2><div className="answer-options placement-options">{question.options.map((option, i) => <button key={option} className={`answer-option ${selected === option ? 'selected' : ''}`} onClick={() => onSelect(option)}><span className="option-index">{String.fromCharCode(65 + i)}</span>{option}</button>)}</div><div className="placement-question-footer"><span><ShieldCheck size={15} /> Respostas não são mostradas durante o teste.</span><button className="button button-primary" disabled={!selected} onClick={onNext}>{index + 1 === total ? 'Ver meu resultado' : 'Próxima questão'} <ChevronRight size={16} /></button></div></div><div className="assessment-limit"><CircleHelp size={16} /><p>Esta atividade avalia vocabulário, gramática e leitura em conteúdo inicial <strong>A1</strong>. Não mede níveis A2–C2; listening, escrita e fala também não são avaliados.</p></div></div>
+  return <div className="placement-page"><div className="placement-page-head"><div><div className="eyebrow">NIVELAMENTO <span className="eyebrow-divider">·</span> {language.flag} {language.name} <span className="eyebrow-divider">·</span> {question.level}</div><h1>Vamos encontrar seu nível.</h1><p>São 24 questões, com dificuldade crescente de A1 a C2. Responda sem consultar materiais.</p></div><button className="icon-button" onClick={onCancel} aria-label="Sair do teste"><X size={19} /></button></div><div className="placement-progress-meta"><span>Questão {index + 1} de {total}</span><span>{Math.round((index / total) * 100)}%</span></div><div className="progress-track placement-track"><i style={{ width: `${(index / total) * 100}%` }} /></div><div className="placement-question panel"><div className="question-label"><span className="question-mark">{question.skill === 'Vocabulary' ? <Languages size={17} /> : question.skill === 'Grammar' ? <BookOpen size={17} /> : <MessageCircle size={17} />}</span><span>{question.skill === 'Vocabulary' ? 'Vocabulário' : question.skill === 'Grammar' ? 'Gramática' : 'Leitura'}</span><span className="question-count">{answers.length} respondidas</span></div><h2>{question.prompt}</h2><div className="answer-options placement-options">{question.options.map((option, i) => <button key={option} className={`answer-option ${selected === option ? 'selected' : ''}`} onClick={() => onSelect(option)}><span className="option-index">{String.fromCharCode(65 + i)}</span>{option}</button>)}</div><div className="placement-question-footer"><span><ShieldCheck size={15} /> Respostas e explicações aparecem no resultado.</span><button className="button button-primary" disabled={!selected} onClick={onNext}>{index + 1 === total ? 'Ver meu resultado' : 'Próxima questão'} <ChevronRight size={16} /></button></div></div><div className="assessment-limit"><CircleHelp size={16} /><p>O banco seleciona 4 questões por nível. Este rastreio avalia somente leitura, gramática e vocabulário; <strong>não mede listening, escrita ou fala e não é certificação oficial.</strong></p></div></div>
 }
 
-function Result({ language, score, answers, onCourses, onRetake }: { language: typeof languages[number]; score: number; answers: string[]; onCourses: () => void; onRetake: () => void }) {
-  const total = questions[language.code].length
-  const level = levels[0]
-  const readiness = score >= 4 ? 'Você demonstrou uma boa base nos fundamentos.' : score >= 2 ? 'Os fundamentos estão em construção; continue praticando.' : 'Vale começar pelos primeiros fundamentos.'
+function Result({ language, score, answers, questions: items, estimatedLevel, onCourses, onRetake }: { language: typeof languages[number]; score: number; answers: string[]; questions: PlacementQuestion[]; estimatedLevel: CefrLevel; onCourses: () => void; onRetake: () => void }) {
+  const total = items.length
+  const level = levels.find((item) => item.code === estimatedLevel) || levels[0]
+  const readiness = score >= total * 0.8 ? 'Você teve bom desempenho geral nas questões objetivas deste rastreio.' : score >= total * 0.5 ? 'Seu desempenho variou entre as faixas; observe os resultados por nível e habilidade.' : 'As questões iniciais também merecem revisão antes de avançar na trilha.'
+  const levelScores = levels.map(({ code, name }) => {
+    const indexes = items.map((item, index) => item.level === code ? index : -1).filter((index) => index >= 0)
+    const correct = indexes.filter((index) => answers[index] === items[index].answer).length
+    return { code, name, correct, total: indexes.length, passed: indexes.length > 0 && correct / indexes.length >= 0.75 }
+  })
   return <div className="result-page">
     <div className="eyebrow">AVALIAÇÃO CONCLUÍDA <span className="eyebrow-divider">·</span> {language.flag} {language.name}</div>
-    <h1>Seu ponto de partida</h1><p className="result-lead">Uma primeira leitura do conteúdo inicial para ajudar a começar.</p>
-    <div className="result-main-card"><div className="result-trophy"><Trophy size={35} /></div><span>CONTEÚDO AVALIADO</span><strong className="result-level">{level.code}</strong><h2>{level.name}</h2><div className="result-score">{score} de {total} respostas corretas</div><div className="result-score-track"><i style={{ width: `${(score / total) * 100}%` }} /></div><p className="result-readiness">{readiness}</p><div className="result-disclaimer"><ShieldCheck size={15} /> Este teste introdutório cobre apenas fundamentos A1; não mede A2–C2 nem substitui avaliação oficial.</div></div>
+    <h1>Seu nível estimado</h1><p className="result-lead">Estimativa baseada em 24 questões de múltipla escolha e em faixas progressivas de dificuldade.</p>
+    <div className="result-main-card"><div className="result-trophy"><Trophy size={35} /></div><span>NÍVEL DE PARTIDA SUGERIDO</span><strong className="result-level">{level.code}</strong><h2>{level.name}</h2><div className="result-score">{score} de {total} respostas corretas</div><div className="result-score-track"><i style={{ width: `${(score / total) * 100}%` }} /></div><p className="result-readiness">{readiness}</p><div className="result-disclaimer"><ShieldCheck size={15} /> Para sugerir cada faixa, o teste exige ao menos 3/4 acertos nela e em todas as anteriores. É um rastreio interno de múltipla escolha, não uma certificação CEFR.</div></div>
+    <div className="result-skills"><div className="section-heading"><div><div className="eyebrow">DIFICULDADE</div><h2>Desempenho por nível</h2></div></div>
+      <div className="level-score-grid">{levelScores.map((item) => <div className="skill-result" key={item.code}><span>{item.code} · {item.name}</span><strong>{item.correct}/{item.total} {item.passed ? '✓' : ''}</strong><div className="tiny-progress"><i style={{ width: `${item.total ? item.correct / item.total * 100 : 0}%` }} /></div></div>)}</div>
+    </div>
     <div className="result-skills"><div className="section-heading"><div><div className="eyebrow">HABILIDADES</div><h2>O que este teste avaliou</h2></div></div>
       <div className="skill-result-grid">{(['Reading', 'Grammar', 'Vocabulary'] as const).map((skill) => {
-        const indexes = questions[language.code].map((item, index) => item.skill === skill ? index : -1).filter((index) => index >= 0)
-        const points = indexes.filter((index) => answers[index] === questions[language.code][index].answer).length
+        const indexes = items.map((item, index) => item.skill === skill ? index : -1).filter((index) => index >= 0)
+        const points = indexes.filter((index) => answers[index] === items[index].answer).length
         const percent = indexes.length ? Math.round((points / indexes.length) * 100) : 0
         return <div className="skill-result" key={skill}><span>{skill === 'Reading' ? 'Leitura' : skill === 'Grammar' ? 'Gramática' : 'Vocabulário'}</span><strong>{percent}%</strong><div className="tiny-progress"><i style={{ width: `${percent}%` }} /></div></div>
       })}<div className="skill-not-rated"><Headphones size={16} /><span>Listening, escrita e fala</span><small>Não avaliados neste teste</small></div></div>
