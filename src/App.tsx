@@ -13,8 +13,8 @@ import { completedStageIds, createPracticeSession, learningStageId, learningStag
 
 type Page = 'onboarding' | 'home' | 'courses' | 'lesson' | 'placement' | 'result' | 'reviews' | 'profile'
 type StudyDay = { date: string; minutes: number }
-type SavedStats = { xp: number; completed: number; completedLessonIds: string[]; learningTrack: LearningTrack; goal: number; lastStudyDate: string | null; history: StudyDay[]; daysStudied: number; studyMinutesToday: number; languageProgress: Record<string, number> }
-const emptyStats: SavedStats = { xp: 0, completed: 0, completedLessonIds: [], learningTrack: 'beginner', goal: 15, lastStudyDate: null, history: [], daysStudied: 0, studyMinutesToday: 0, languageProgress: {} }
+type SavedStats = { xp: number; completed: number; completedLessonIds: string[]; learningTrack: LearningTrack; goal: number; lastStudyDate: string | null; history: StudyDay[]; daysStudied: number; studyMinutesToday: number; languageProgress: Record<string, number>; onboarded: boolean; stageXp: Record<string, number> }
+const emptyStats: SavedStats = { xp: 0, completed: 0, completedLessonIds: [], learningTrack: 'beginner', goal: 15, lastStudyDate: null, history: [], daysStudied: 0, studyMinutesToday: 0, languageProgress: {}, onboarded: false, stageXp: {} }
 
 function getLanguageProgress(completedLessonIds: string[], learningTrack: LearningTrack) {
   const startIndex = learningStages.findIndex((stage) => stage.level === trackStartLevel[learningTrack] && stage.phase === 1)
@@ -46,7 +46,15 @@ function readStats(accountId = localStorage.getItem('lingua-account-id') || 'gue
       ...(Array.isArray(saved.completedLessonIds) ? saved.completedLessonIds.filter((id): id is string => typeof id === 'string' && validStageIds.includes(id) && (learningTrack === 'beginner' || !Object.values(demoLessonIds).includes(id))) : []),
       ...migratedIds,
     ])]
-    return { ...emptyStats, ...saved, learningTrack, completedLessonIds, completed: completedLessonIds.length, history, languageProgress: getLanguageProgress(completedLessonIds, learningTrack), studyMinutesToday: saved.lastStudyDate === localDateKey() ? saved.studyMinutesToday || 0 : 0 }
+    const stageXp = saved.stageXp && typeof saved.stageXp === 'object' && !Array.isArray(saved.stageXp)
+      ? Object.fromEntries(Object.entries(saved.stageXp).filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]) && entry[1] >= 0))
+      : {}
+    // Account onboarding is inferred only from that account's data. The old device-wide flag
+    // is used for visitor migration only, so one account cannot onboard another by logging in.
+    const onboarded = typeof saved.onboarded === 'boolean'
+      ? saved.onboarded
+      : completedLessonIds.length > 0 || Number(saved.xp) > 0 || learningTrack !== 'beginner' || (accountId === 'guest' && saved.learningTrack !== undefined && localStorage.getItem('lingua-onboarding-complete') === 'true')
+    return { ...emptyStats, ...saved, onboarded, stageXp, learningTrack, completedLessonIds, completed: completedLessonIds.length, history, languageProgress: getLanguageProgress(completedLessonIds, learningTrack), studyMinutesToday: saved.lastStudyDate === localDateKey() ? saved.studyMinutesToday || 0 : 0 }
   }
   catch { return emptyStats }
 }
@@ -64,7 +72,12 @@ function migrateVisitorStatsToAccount(accountId: string): SavedStats {
   let existingTarget: Partial<SavedStats> = {}
   try { existingTarget = JSON.parse(localStorage.getItem(accountKey) || '{}') as Partial<SavedStats> } catch { /* recover from invalid local data */ }
   const targetHasProgress = Boolean(target.xp || target.completedLessonIds.length || target.history.length || target.daysStudied)
-  const learningTrack = targetHasProgress ? target.learningTrack : visitor.learningTrack
+  const learningTrack = targetHasProgress || target.onboarded ? target.learningTrack : visitor.learningTrack
+  // Older progress has no per-stage XP, so allocate its XP evenly across completed stages.
+  // Only stages absent from the account receive XP, and the imported amount cannot exceed the source total.
+  const averageVisitorXp = visitor.completedLessonIds.length ? visitor.xp / visitor.completedLessonIds.length : 0
+  const newStageIds = visitor.completedLessonIds.filter((id) => !target.completedLessonIds.includes(id))
+  const addedXp = Math.min(visitor.xp, Math.round(newStageIds.reduce((sum, id) => sum + (visitor.stageXp[id] ?? averageVisitorXp), 0)))
   const completedLessonIds = [...new Set([...target.completedLessonIds, ...visitor.completedLessonIds])]
   const historyByDate = new Map<string, number>()
   for (const day of [...target.history, ...visitor.history]) historyByDate.set(day.date, Math.max(historyByDate.get(day.date) || 0, day.minutes))
@@ -72,7 +85,9 @@ function migrateVisitorStatsToAccount(accountId: string): SavedStats {
   const lastStudyDate = [target.lastStudyDate, visitor.lastStudyDate].filter((date): date is string => Boolean(date)).sort().at(-1) || null
   const merged: SavedStats = {
     ...target,
-    xp: Math.max(target.xp, visitor.xp),
+    xp: target.xp + addedXp,
+    stageXp: { ...visitor.stageXp, ...target.stageXp },
+    onboarded: target.onboarded || visitor.onboarded,
     completedLessonIds,
     completed: completedLessonIds.length,
     learningTrack,
@@ -92,7 +107,6 @@ function migrateVisitorStatsToAccount(accountId: string): SavedStats {
 
 export default function App() {
   const resumedSession = (() => { try { return JSON.parse(localStorage.getItem(activeSessionKey()) || 'null') as { languageCode: string; level: CefrLevel; phase: 1 | 2; stageId: string; step: number; quiz: Question[]; index: number; selected: string; correct: number; answered?: boolean } | null } catch { return null } })()
-  const [hasOnboarded, setHasOnboarded] = useState(() => localStorage.getItem('lingua-onboarding-complete') === 'true')
   const [page, setPage] = useState<Page>(() => resumedSession?.quiz?.length ? 'lesson' : localStorage.getItem('lingua-onboarding-complete') === 'true' ? 'home' : 'onboarding')
   const [mobileNav, setMobileNav] = useState(false)
   const [language, setLanguage] = useState(() => languages.find((item) => item.code === resumedSession?.languageCode) || languages.find((item) => item.code === localStorage.getItem('lingua-language')) || languages[0])
@@ -155,7 +169,7 @@ export default function App() {
     setPlacementScore(null)
     setPlacementLevel('A1')
     setPlacementLanguageCode(language.code)
-    setPage(localStorage.getItem('lingua-onboarding-complete') === 'true' ? 'home' : 'onboarding')
+    setPage('home')
   }
 
   function activateAccount(user: { id: string; email?: string } | null) {
@@ -317,7 +331,7 @@ export default function App() {
       if (latest?.date === today) history[history.length - 1] = { date: today, minutes: latest.minutes + 5 }
       else history.push({ date: today, minutes: 5 })
       const completedLessonIds = alreadyCompleted ? value.completedLessonIds : [...value.completedLessonIds, lessonId]
-      return { ...value, xp: value.xp + gainedXp, completed: completedLessonIds.length, completedLessonIds, daysStudied: value.daysStudied + (isNewDay ? 1 : 0), studyMinutesToday: newMinutes, lastStudyDate: today, history: history.slice(-30), languageProgress: getLanguageProgress(completedLessonIds, value.learningTrack) }
+      return { ...value, stageXp: alreadyCompleted ? value.stageXp : { ...value.stageXp, [lessonId]: gainedXp }, xp: value.xp + gainedXp, completed: completedLessonIds.length, completedLessonIds, daysStudied: value.daysStudied + (isNewDay ? 1 : 0), studyMinutesToday: newMinutes, lastStudyDate: today, history: history.slice(-30), languageProgress: getLanguageProgress(completedLessonIds, value.learningTrack) }
     })
     let synced = false
     let syncFailed = false
@@ -367,9 +381,8 @@ export default function App() {
 
   function completeOnboarding(selectedLanguage: string, selectedTrack: LearningTrack) {
     changeLanguage(selectedLanguage)
-    setStats((current) => ({ ...current, learningTrack: selectedTrack, languageProgress: getLanguageProgress(current.completedLessonIds, selectedTrack) }))
+    setStats((current) => ({ ...current, onboarded: true, learningTrack: selectedTrack, languageProgress: getLanguageProgress(current.completedLessonIds, selectedTrack) }))
     localStorage.setItem('lingua-onboarding-complete', 'true')
-    setHasOnboarded(true)
     navigate('home')
   }
 
@@ -453,9 +466,9 @@ export default function App() {
         </header>
 
         <div className="page-content">
-          {!hasOnboarded && <Onboarding language={language} track={stats.learningTrack} onComplete={completeOnboarding} />}
-          {page === 'home' && <Dashboard language={language} stats={stats} progress={languageProgress} signedIn={!!authUser} onStart={startLesson} onCourses={() => navigate('courses')} onPlacement={beginPlacement} onLanguage={changeLanguage} onAuth={() => setAuthOpen(true)} />}
-          {page === 'courses' && <Courses language={language} progress={languageProgress} onLanguage={changeLanguage} onStart={startLesson} completedStageIds={stats.completedLessonIds} onReview={(level, phase) => startLesson({ level, phase })} currentLevel={nextLearningStage(language.code, stats.completedLessonIds, stats.learningTrack).level} completedLevels={levels.filter((item) => [1,2].every((phase) => stats.completedLessonIds.includes(learningStageId(language.code, item.code as CefrLevel, phase as 1|2)))).map((item) => item.code)} />}
+          {!stats.onboarded && <Onboarding key={authUser?.id || 'guest'} language={language} track={stats.learningTrack} onComplete={completeOnboarding} />}
+          {page === 'home' && <Dashboard language={language} stats={stats} progress={languageProgress} signedIn={!!authUser} onStart={() => startLesson()} onCourses={() => navigate('courses')} onPlacement={beginPlacement} onLanguage={changeLanguage} onAuth={() => setAuthOpen(true)} />}
+          {page === 'courses' && <Courses language={language} progress={languageProgress} onLanguage={changeLanguage} onStart={() => startLesson()} completedStageIds={stats.completedLessonIds} onReview={(level, phase) => startLesson({ level, phase })} currentLevel={nextLearningStage(language.code, stats.completedLessonIds, stats.learningTrack).level} completedLevels={levels.filter((item) => [1,2].every((phase) => stats.completedLessonIds.includes(learningStageId(language.code, item.code as CefrLevel, phase as 1|2)))).map((item) => item.code)} />}
           {page === 'lesson' && currentQuestion && <Lesson language={language} question={currentQuestion} level={currentLessonLevel} step={currentLessonStep} phase={currentLessonPhase} index={lessonIndex} total={lessonQuiz.length} selected={lessonSelectedAnswer} answered={answered} onSelect={setLessonSelectedAnswer} onCheck={checkAnswer} onNext={nextQuestion} onBack={() => navigate('courses')} />}
           {page === 'placement' && placementQuestions[placementIndex] && <Placement language={languages.find((item) => item.code === placementLanguageCode) || language} question={placementQuestions[placementIndex]} index={placementIndex} total={placementQuestions.length} selected={placementSelectedAnswer} answers={placementAnswers} onSelect={setPlacementSelectedAnswer} onNext={() => {
             if (!placementSelectedAnswer) return
@@ -465,7 +478,7 @@ export default function App() {
             else { void submitPlacementWith(nextAnswers) }
           }} onCancel={() => navigate('home')} />}
           {page === 'result' && placementScore !== null && <Result language={languages.find((item) => item.code === placementLanguageCode) || language} score={placementScore} answers={placementAnswers} questions={placementQuestions} estimatedLevel={placementLevel} onCourses={() => navigate('courses')} onRetake={beginPlacement} />}
-          {page === 'reviews' && <Reviews language={language} onStart={startLesson} />}
+          {page === 'reviews' && <Reviews language={language} onStart={() => startLesson()} />}
           {page === 'profile' && <Profile language={language} stats={stats} progress={languageProgress} onPlacement={beginPlacement} />}
         </div>
         <footer className="footer"><span>LINGUA <i>•</i> Aprender um pouco todos os dias faz diferença.</span><span>Português (Brasil) <ChevronDown size={13} /></span></footer>
