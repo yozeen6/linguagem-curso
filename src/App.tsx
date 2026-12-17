@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import {
   BarChart3, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight,
   CircleHelp, Flame, Globe2, GraduationCap, Headphones, Home, Languages,
@@ -10,14 +10,30 @@ import { supabase } from './lib/supabase'
 
 type Page = 'home' | 'courses' | 'lesson' | 'placement' | 'result' | 'reviews' | 'profile'
 type StudyDay = { date: string; minutes: number }
-type SavedStats = { xp: number; completed: number; goal: number; lastStudyDate: string | null; history: StudyDay[]; daysStudied: number; studyMinutesToday: number; languageProgress: Record<string, number> }
-const emptyStats: SavedStats = { xp: 0, completed: 0, goal: 15, lastStudyDate: null, history: [], daysStudied: 0, studyMinutesToday: 0, languageProgress: {} }
+type SavedStats = { xp: number; completed: number; completedLessonIds: string[]; goal: number; lastStudyDate: string | null; history: StudyDay[]; daysStudied: number; studyMinutesToday: number; languageProgress: Record<string, number> }
+const emptyStats: SavedStats = { xp: 0, completed: 0, completedLessonIds: [], goal: 15, lastStudyDate: null, history: [], daysStudied: 0, studyMinutesToday: 0, languageProgress: {} }
+const PROGRESS_PER_COMPLETED_LESSON = 14
+
+function getLanguageProgress(completedLessonIds: string[]) {
+  return Object.fromEntries(Object.entries(demoLessonIds).map(([code, lessonId]) => [
+    code,
+    Math.min(100, completedLessonIds.filter((id) => id === lessonId).length * PROGRESS_PER_COMPLETED_LESSON),
+  ]))
+}
 
 function readStats(): SavedStats {
   try {
     const saved = JSON.parse(localStorage.getItem('lingua-stats') || '{}') as Partial<SavedStats>
     const history = Array.isArray(saved.history) ? saved.history.filter((item): item is StudyDay => !!item && typeof item === 'object' && 'date' in item && 'minutes' in item) : []
-    return { ...emptyStats, ...saved, history, languageProgress: saved.languageProgress || {}, studyMinutesToday: saved.lastStudyDate === new Date().toISOString().slice(0, 10) ? saved.studyMinutesToday || 0 : 0 }
+    // Migrate legacy per-attempt progress into one completion per known lesson.
+    const legacyLessonIds = Object.entries(demoLessonIds)
+      .filter(([code]) => Number(saved.languageProgress?.[code]) > 0)
+      .map(([, lessonId]) => lessonId)
+    const completedLessonIds = [...new Set([
+      ...(Array.isArray(saved.completedLessonIds) ? saved.completedLessonIds.filter((id): id is string => typeof id === 'string' && Object.values(demoLessonIds).includes(id)) : []),
+      ...legacyLessonIds,
+    ])]
+    return { ...emptyStats, ...saved, completedLessonIds, completed: completedLessonIds.length, history, languageProgress: getLanguageProgress(completedLessonIds), studyMinutesToday: saved.lastStudyDate === new Date().toISOString().slice(0, 10) ? saved.studyMinutesToday || 0 : 0 }
   }
   catch { return emptyStats }
 }
@@ -39,6 +55,7 @@ export default function App() {
   const [answered, setAnswered] = useState(false)
   const [correctCount, setCorrectCount] = useState(0)
   const [lastCorrect, setLastCorrect] = useState(false)
+  const lessonCompletionInFlight = useRef(false)
   const [placementAnswers, setPlacementAnswers] = useState<string[]>([])
   const [placementScore, setPlacementScore] = useState<number | null>(null)
   const [notice, setNotice] = useState('')
@@ -70,14 +87,16 @@ export default function App() {
     let cancelled = false
     supabase.from('lesson_progress').select('lesson_id,score').eq('user_id', authUser.id).eq('status', 'completed').then(({ data }) => {
       if (cancelled || !data) return
-      const remoteProgress: Record<string, number> = {}
+      const remoteLessonIds: string[] = []
       let remoteXp = 0
       for (const row of data) {
-        const languageCode = Object.entries(demoLessonIds).find(([, id]) => id === row.lesson_id)?.[0]
-        if (languageCode) remoteProgress[languageCode] = 14
+        if (Object.values(demoLessonIds).includes(row.lesson_id)) remoteLessonIds.push(row.lesson_id)
         remoteXp += Math.round((row.score || 0) / 2)
       }
-      setStats((current) => ({ ...current, xp: Math.max(current.xp, remoteXp), completed: Math.max(current.completed, data.length), languageProgress: { ...remoteProgress, ...current.languageProgress } }))
+      setStats((current) => {
+        const completedLessonIds = [...new Set([...current.completedLessonIds, ...remoteLessonIds])]
+        return { ...current, xp: Math.max(current.xp, remoteXp), completed: completedLessonIds.length, completedLessonIds, languageProgress: getLanguageProgress(completedLessonIds) }
+      })
     })
     return () => { cancelled = true }
   }, [authUser])
@@ -115,6 +134,7 @@ export default function App() {
   }
 
   function startLesson() {
+    lessonCompletionInFlight.current = false
     setQuestionIndex(0)
     setCorrectCount(0)
     setSelectedAnswer('')
@@ -137,7 +157,12 @@ export default function App() {
       setAnswered(false)
       return
     }
-    const gainedXp = correctCount * 10 + (lastCorrect ? 10 : 0)
+    if (lessonCompletionInFlight.current) return
+    lessonCompletionInFlight.current = true
+    const lessonId = demoLessonIds[language.code]
+    const alreadyCompleted = stats.completedLessonIds.includes(lessonId)
+    // checkAnswer already added the final correct answer to correctCount.
+    const gainedXp = alreadyCompleted ? 0 : correctCount * 10
     const today = new Date().toISOString().slice(0, 10)
     setStats((value) => {
       const isNewDay = value.lastStudyDate !== today
@@ -146,22 +171,25 @@ export default function App() {
       const latest = history.at(-1)
       if (latest?.date === today) history[history.length - 1] = { date: today, minutes: latest.minutes + 5 }
       else history.push({ date: today, minutes: 5 })
-      return { ...value, xp: value.xp + gainedXp, completed: value.completed + 1, daysStudied: value.daysStudied + (isNewDay ? 1 : 0), studyMinutesToday: newMinutes, lastStudyDate: today, history: history.slice(-30), languageProgress: { ...value.languageProgress, [language.code]: Math.min(100, (value.languageProgress[language.code] || 0) + 14) } }
+      const completedLessonIds = alreadyCompleted ? value.completedLessonIds : [...value.completedLessonIds, lessonId]
+      return { ...value, xp: value.xp + gainedXp, completed: completedLessonIds.length, completedLessonIds, daysStudied: value.daysStudied + (isNewDay ? 1 : 0), studyMinutesToday: newMinutes, lastStudyDate: today, history: history.slice(-30), languageProgress: getLanguageProgress(completedLessonIds) }
     })
     let synced = false
-    if (supabase && authUser) {
+    if (supabase && authUser && !alreadyCompleted) {
       const { error } = await supabase.from('lesson_progress').upsert({
         user_id: authUser.id,
         lesson_id: demoLessonIds[language.code],
         status: 'completed',
-        score: Math.round(((correctCount + (lastCorrect ? 1 : 0)) / quiz.length) * 100),
+        score: Math.round((correctCount / quiz.length) * 100),
         completed_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }, { onConflict: 'user_id,lesson_id' })
       synced = !error
       if (error) setNotice('Lição concluída. O progresso ficou salvo neste dispositivo, mas não sincronizou com sua conta.')
     }
-    if (synced || !authUser) setNotice(`Lição concluída! Você ganhou ${gainedXp} XP.${authUser ? ' Progresso sincronizado.' : ''}`)
+    if (synced || !authUser || alreadyCompleted) setNotice(alreadyCompleted
+      ? 'Lição concluída novamente. O XP e o progresso desta lição já foram contabilizados.'
+      : `Lição concluída! Você ganhou ${gainedXp} XP.${authUser ? ' Progresso sincronizado.' : ''}`)
     navigate('home')
   }
 
