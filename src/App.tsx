@@ -221,6 +221,7 @@ export default function App() {
       return { ...value, xp: value.xp + gainedXp, completed: completedLessonIds.length, completedLessonIds, daysStudied: value.daysStudied + (isNewDay ? 1 : 0), studyMinutesToday: newMinutes, lastStudyDate: today, history: history.slice(-30), languageProgress: getLanguageProgress(completedLessonIds, value.learningTrack) }
     })
     let synced = false
+    let syncFailed = false
     const remoteLessonId = dbStageIds[lessonId]
     if (supabase && authUser && !alreadyCompleted && remoteLessonId) {
       const { error } = await supabase.from('lesson_progress').upsert({
@@ -232,11 +233,11 @@ export default function App() {
         updated_at: new Date().toISOString(),
       }, { onConflict: 'user_id,lesson_id' })
       synced = !error
-      if (error) setNotice('Etapa concluída localmente. A sincronização falhou; seu progresso permanece salvo neste dispositivo.')
+      syncFailed = Boolean(error)
     }
     setNotice(alreadyCompleted
       ? 'Etapa revisada. O XP e o progresso já foram contabilizados.'
-      : `Etapa concluída! Você ganhou ${gainedXp} XP.${synced ? ' Progresso sincronizado.' : ' Progresso salvo neste dispositivo.'}`)
+      : `Etapa concluída! Você ganhou ${gainedXp} XP.${synced ? ' Progresso sincronizado.' : syncFailed ? ' A sincronização falhou; o progresso ficou salvo neste dispositivo.' : authUser && !remoteLessonId ? ' Esta etapa ainda não está disponível para sincronização no Supabase; o progresso ficou salvo neste dispositivo.' : ' Progresso salvo neste dispositivo.'}`)
     localStorage.removeItem(activeSessionKey())
     navigate('home')
   }
