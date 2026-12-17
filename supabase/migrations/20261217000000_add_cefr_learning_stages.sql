@@ -15,7 +15,7 @@ declare
   lang text;
   lang_name text;
   lang_native text;
-  course_id uuid;
+  v_course_id uuid;
   target_unit_id uuid;
   lvl text;
   phase integer;
@@ -29,12 +29,12 @@ begin
       insert into public.courses (language_code, cefr_level, title, description, sort_order, is_published)
       values (lang, lvl, 'Trilha ' || lvl, 'Etapas de prática CEFR ' || lvl || ' para ' || lang_name, array_position(array['A1','A2','B1','B2','C1','C2'], lvl)::smallint, true)
       on conflict (language_code, cefr_level) do nothing;
-      select id into course_id from public.courses where language_code = lang and cefr_level = lvl;
+      select c.id into v_course_id from public.courses c where c.language_code = lang and c.cefr_level = lvl;
 
       insert into public.units (course_id, title, description, sort_order)
-      values (course_id, lang_native || ' · ' || lvl, 'Duas etapas de prática com cinco questões cada.', 0)
+      values (v_course_id, lang_native || ' · ' || lvl, 'Duas etapas de prática com cinco questões cada.', 0)
       on conflict (course_id, sort_order) do nothing;
-      select u.id into target_unit_id from public.units u where u.course_id = course_id and u.sort_order = 0;
+      select u.id into target_unit_id from public.units u where u.course_id = v_course_id and u.sort_order = 0;
 
       for phase in 1..2 loop
         if lvl = 'A1' and phase = 1 then continue; end if;

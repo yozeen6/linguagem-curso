@@ -74,7 +74,7 @@ export const practiceQuestionBank: Record<string, Partial<Record<CefrLevel, Ques
     ],
     C2: [
       q(['Grammar','Complete: “So überzeugend ___ die Begründung, dass kaum jemand widersprach.”',['war','ist','wäre gewesen','hat'],0,'Inversão enfática: “So überzeugend war die Begründung, dass…”.']),
-      q(['Vocabulary','“Die Zustimmung erfolgte unter Vorbehalt.” A aprovação foi…',['definitiva e incondicional','concedida com ressalvas','retirada depois de publicada','impossível de obter'],1,'“Unter Vorbehalt” significa sob condição/com ressalva.']),
+      q(['Vocabulary','“Die Sitzung wurde kurzfristig vertagt.” A reunião…',['foi adiada de última hora','foi encerrada definitivamente','começou antes do previsto','foi transferida para outra cidade'],0,'“Kurzfristig vertagt” indica que a reunião foi adiada com pouco aviso.']),
       q(['Reading','“Der Leitartikel gibt sich ausgewogen, indem er beide Seiten erwähnt, gewichtet ihre Belege jedoch auffällig ungleich.” Qual é a crítica implícita?',['O texto omite um dos lados','A aparência de equilíbrio esconde tratamento desigual das evidências','As evidências têm o mesmo peso','O editorial não apresenta argumentos'],1,'Mencionar os dois lados não garante equilíbrio se os pesos são desiguais.']),
       q(['Grammar','Choose the correct completion: “Hätte man die Folgen bedacht, ___ die Maßnahme kaum beschlossen worden.”',['wäre','wird','sei','hatte'],0,'Irreal passado na passiva: “wäre … beschlossen worden”.']),
       q(['Vocabulary','“Die Wortwahl ist keineswegs neutral.” A escolha das palavras…',['é claramente neutra','de modo algum é neutra','foi feita sem intenção','não pode ser analisada'],1,'“Keineswegs” reforça a negação: de modo algum.']),

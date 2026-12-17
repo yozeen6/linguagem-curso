@@ -27,9 +27,8 @@ function getLanguageProgress(completedLessonIds: string[], learningTrack: Learni
 const activeSessionKey = () => `lingua-active-session:${localStorage.getItem('lingua-account-id') || 'guest'}`
 const localDateKey = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 
-function readStats(): SavedStats {
+function readStats(accountId = localStorage.getItem('lingua-account-id') || 'guest'): SavedStats {
   try {
-    const accountId = localStorage.getItem('lingua-account-id') || 'guest'
     const saved = JSON.parse(localStorage.getItem(`lingua-stats:${accountId}`) || (accountId === 'guest' ? localStorage.getItem('lingua-stats') : null) || '{}') as Partial<SavedStats>
     const history = Array.isArray(saved.history) ? saved.history.filter((item): item is StudyDay => !!item && typeof item === 'object' && 'date' in item && 'minutes' in item) : []
     // Preserve explicit old stage completions; percentages alone cannot identify a completed stage.
@@ -50,6 +49,45 @@ function readStats(): SavedStats {
     return { ...emptyStats, ...saved, learningTrack, completedLessonIds, completed: completedLessonIds.length, history, languageProgress: getLanguageProgress(completedLessonIds, learningTrack), studyMinutesToday: saved.lastStudyDate === localDateKey() ? saved.studyMinutesToday || 0 : 0 }
   }
   catch { return emptyStats }
+}
+
+function migrateVisitorStatsToAccount(accountId: string): SavedStats {
+  const accountKey = `lingua-stats:${accountId}`
+  const guestKey = 'lingua-stats:guest'
+  const claimKey = 'lingua-visitor-progress-owner'
+  const claimedBy = localStorage.getItem(claimKey)
+  const hasVisitorSource = Boolean(localStorage.getItem(guestKey) || localStorage.getItem('lingua-stats'))
+  const target = readStats(accountId)
+  if (!hasVisitorSource || (claimedBy && claimedBy !== accountId)) return target
+
+  const visitor = readStats('guest')
+  let existingTarget: Partial<SavedStats> = {}
+  try { existingTarget = JSON.parse(localStorage.getItem(accountKey) || '{}') as Partial<SavedStats> } catch { /* recover from invalid local data */ }
+  const targetHasProgress = Boolean(target.xp || target.completedLessonIds.length || target.history.length || target.daysStudied)
+  const learningTrack = targetHasProgress ? target.learningTrack : visitor.learningTrack
+  const completedLessonIds = [...new Set([...target.completedLessonIds, ...visitor.completedLessonIds])]
+  const historyByDate = new Map<string, number>()
+  for (const day of [...target.history, ...visitor.history]) historyByDate.set(day.date, Math.max(historyByDate.get(day.date) || 0, day.minutes))
+  const history = [...historyByDate].sort(([a], [b]) => a.localeCompare(b)).slice(-30).map(([date, minutes]) => ({ date, minutes }))
+  const lastStudyDate = [target.lastStudyDate, visitor.lastStudyDate].filter((date): date is string => Boolean(date)).sort().at(-1) || null
+  const merged: SavedStats = {
+    ...target,
+    xp: Math.max(target.xp, visitor.xp),
+    completedLessonIds,
+    completed: completedLessonIds.length,
+    learningTrack,
+    goal: typeof existingTarget.goal === 'number' ? existingTarget.goal : visitor.goal,
+    lastStudyDate,
+    history,
+    daysStudied: Math.max(target.daysStudied, visitor.daysStudied),
+    studyMinutesToday: lastStudyDate === localDateKey() ? Math.max(target.studyMinutesToday, visitor.studyMinutesToday) : 0,
+    languageProgress: getLanguageProgress(completedLessonIds, learningTrack),
+  }
+  localStorage.setItem(accountKey, JSON.stringify(merged))
+  localStorage.setItem(claimKey, accountId)
+  localStorage.removeItem(guestKey)
+  localStorage.removeItem('lingua-stats')
+  return merged
 }
 
 export default function App() {
@@ -82,6 +120,9 @@ export default function App() {
   const lessonStartInFlight = useRef(false)
   const placementStartInFlight = useRef(false)
   const placementSubmissionInFlight = useRef(false)
+  const activeAccountRef = useRef(localStorage.getItem('lingua-account-id') || 'guest')
+  const loadedAccountRef = useRef<string | null>(null)
+  const skipStatsPersistRef = useRef(false)
   const [placementAnswers, setPlacementAnswers] = useState<string[]>([])
   const [placementQuestions, setPlacementQuestions] = useState<PlacementQuestion[]>([])
   const [placementLanguageCode, setPlacementLanguageCode] = useState(language.code)
@@ -92,7 +133,51 @@ export default function App() {
   const currentQuestion = lessonQuiz[lessonIndex]
   const languageProgress = useMemo(() => Math.min(100, stats.languageProgress[language.code] || 0), [stats.languageProgress, language.code])
 
+  function clearInMemorySessions() {
+    lessonCompletionInFlight.current = false
+    lessonStartInFlight.current = false
+    placementStartInFlight.current = false
+    placementSubmissionInFlight.current = false
+    setLessonQuiz([])
+    setCurrentLessonId('')
+    setLessonIndex(0)
+    setCurrentLessonLevel('A1')
+    setCurrentLessonStep(1)
+    setCurrentLessonPhase(1)
+    setCurrentLessonLanguage(language.code)
+    setLessonSelectedAnswer('')
+    setAnswered(false)
+    setCorrectCount(0)
+    setPlacementQuestions([])
+    setPlacementAnswers([])
+    setPlacementIndex(0)
+    setPlacementSelectedAnswer('')
+    setPlacementScore(null)
+    setPlacementLevel('A1')
+    setPlacementLanguageCode(language.code)
+    setPage(localStorage.getItem('lingua-onboarding-complete') === 'true' ? 'home' : 'onboarding')
+  }
+
+  function activateAccount(user: { id: string; email?: string } | null) {
+    const accountId = user?.id || 'guest'
+    if (activeAccountRef.current !== accountId) {
+      clearInMemorySessions()
+      skipStatsPersistRef.current = true
+    }
+    activeAccountRef.current = accountId
+    localStorage.setItem('lingua-account-id', accountId)
+    if (loadedAccountRef.current !== accountId) {
+      setStats(accountId === 'guest' ? readStats('guest') : migrateVisitorStatsToAccount(accountId))
+      loadedAccountRef.current = accountId
+    }
+    setAuthUser(user)
+  }
+
   useEffect(() => {
+    if (skipStatsPersistRef.current) {
+      skipStatsPersistRef.current = false
+      return
+    }
     const accountKey = localStorage.getItem('lingua-account-id') || 'guest'
     localStorage.setItem(`lingua-stats:${accountKey}`, JSON.stringify(stats))
   }, [stats])
@@ -111,14 +196,9 @@ export default function App() {
       }
       setDbStageIds(ids)
     })
-    supabase.auth.getUser().then(({ data }) => {
-      if (data.user) { localStorage.setItem('lingua-account-id', data.user.id); setStats(readStats()); setAuthUser({ id: data.user.id, email: data.user.email }) }
-    })
+    supabase.auth.getUser().then(({ data }) => activateAccount(data.user ? { id: data.user.id, email: data.user.email } : null))
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      const id = session?.user?.id || 'guest'
-      localStorage.setItem('lingua-account-id', id)
-      setStats(readStats())
-      setAuthUser(session?.user ? { id: session.user.id, email: session.user.email } : null)
+      activateAccount(session?.user ? { id: session.user.id, email: session.user.email } : null)
     })
     return () => listener.subscription.unsubscribe()
   }, [])
@@ -146,7 +226,7 @@ export default function App() {
   useEffect(() => {
     if (page !== 'lesson' || !lessonQuiz.length) return
     localStorage.setItem(activeSessionKey(), JSON.stringify({ languageCode: currentLessonLanguage, level: currentLessonLevel, phase: currentLessonPhase, stageId: currentLessonId, step: currentLessonStep, quiz: lessonQuiz, index: lessonIndex, selected: lessonSelectedAnswer, correct: correctCount, answered }))
-  }, [page, currentLessonLanguage, currentLessonLevel, currentLessonPhase, currentLessonId, currentLessonStep, lessonQuiz, lessonIndex, lessonSelectedAnswer, correctCount])
+  }, [page, currentLessonLanguage, currentLessonLevel, currentLessonPhase, currentLessonId, currentLessonStep, lessonQuiz, lessonIndex, lessonSelectedAnswer, correctCount, answered])
 
   useEffect(() => {
     if (!notice) return
@@ -170,6 +250,25 @@ export default function App() {
     lessonStartInFlight.current = true
     const stage = review ? learningStages.find((item) => item.level === review.level && item.phase === review.phase)! : nextLearningStage(language.code, stats.completedLessonIds, stats.learningTrack)
     const stageId = learningStageId(language.code, stage.level, stage.phase)
+    try {
+      const saved = JSON.parse(localStorage.getItem(activeSessionKey()) || 'null') as { languageCode?: string; stageId?: string; quiz?: Question[]; index?: number; selected?: string; correct?: number; answered?: boolean } | null
+      if (saved?.languageCode === language.code && saved.stageId === stageId && saved.quiz?.length === 5 && Number.isInteger(saved.index) && (saved.index as number) >= 0 && (saved.index as number) < saved.quiz.length) {
+        setCurrentLessonPhase(stage.phase)
+        setCurrentLessonLanguage(language.code)
+        setCurrentLessonId(stageId)
+        setCurrentLessonLevel(stage.level)
+        setCurrentLessonStep(learningStages.findIndex((item) => item.level === stage.level && item.phase === stage.phase) + 1)
+        setLessonQuiz(saved.quiz)
+        setLessonIndex(saved.index || 0)
+        setLessonSelectedAnswer(saved.selected || '')
+        setCorrectCount(saved.correct || 0)
+        setAnswered(Boolean(saved.answered))
+        lessonCompletionInFlight.current = false
+        navigate('lesson')
+        lessonStartInFlight.current = false
+        return
+      }
+    } catch { /* start a fresh stage if the saved session is invalid */ }
     setCurrentLessonPhase(stage.phase)
     setCurrentLessonLanguage(language.code)
     setCurrentLessonId(stageId)
@@ -297,9 +396,7 @@ export default function App() {
     }
     const user = response.data.user
     if (user) {
-      localStorage.setItem('lingua-account-id', user.id)
-      setStats(readStats())
-      setAuthUser({ id: user.id, email: user.email })
+      activateAccount({ id: user.id, email: user.email })
       if (authMode === 'signup') {
         const { error: profileError } = await supabase.from('profiles').upsert({ id: user.id, display_name: authMode === 'signup' ? name : String(user.user_metadata?.display_name || user.email?.split('@')[0] || '') }, { onConflict: 'id', ignoreDuplicates: true })
         if (profileError) setNotice('Conta conectada, mas não foi possível criar o perfil agora.')
@@ -311,9 +408,7 @@ export default function App() {
 
   async function signOut() {
     if (supabase) await supabase.auth.signOut()
-    localStorage.setItem('lingua-account-id', 'guest')
-    setStats(readStats())
-    setAuthUser(null)
+    activateAccount(null)
     setNotice('Você saiu da conta.')
   }
 

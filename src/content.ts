@@ -54,7 +54,7 @@ export const questions: Record<string, Question[]> = {
   ja: [
     { skill: 'Vocabulary', prompt: 'O que significa “こんにちは” (konnichiwa)?', options: ['Olá / boa tarde', 'Obrigado', 'Boa noite'], answer: 'Olá / boa tarde', explanation: '“こんにちは” é uma saudação comum durante o dia.' },
     { skill: 'Vocabulary', prompt: 'Como se diz “obrigado(a)” em japonês?', options: ['ありがとう', 'すみません', 'さようなら'], answer: 'ありがとう', explanation: '“ありがとう” (arigatou) significa obrigado(a), em contexto informal.' },
-    { skill: 'Grammar', prompt: 'Complete: “わたし ___ 学生です。” (Eu sou estudante.)', options: ['は', 'を', 'に'], answer: 'は', explanation: 'A partícula “は” marca o tópico da frase e é lida “wa”.' },
+    { skill: 'Grammar', prompt: 'Complete: “まいにち、水を ___。”', options: ['飲みます', '飲みませんでした', '飲むでしょう'], answer: '飲みます', explanation: '“まいにち” indica um hábito; “飲みます” é a forma polida do presente.' },
     { skill: 'Reading', prompt: 'Leia: “たなかさんは東京に住んでいます。” Onde Tanaka mora?', options: ['Tóquio', 'Osaka', 'Kyoto'], answer: 'Tóquio', explanation: '“東京に住んでいます” significa “mora em Tóquio”.' },
     { skill: 'Grammar', prompt: 'Qual hiragana corresponde ao som “a”?', options: ['あ', 'い', 'う'], answer: 'あ', explanation: 'Na ordem básica, あ = a, い = i e う = u.' },
   ],
